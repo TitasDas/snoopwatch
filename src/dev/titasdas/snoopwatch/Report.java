@@ -1,0 +1,119 @@
+package dev.titasdas.snoopwatch;
+
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.text.TextUtils;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/** Writes scan results as markdown into Downloads/SnoopWatch so they are visible in any file manager. */
+public final class Report {
+
+    public static final String FOLDER = "SnoopWatch";
+    private static final String RELATIVE = Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER + "/";
+
+    public static String markdown(Scanner.Result r) {
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
+        StringBuilder b = new StringBuilder();
+        b.append("# SnoopWatch report ").append(now).append("\n\n");
+        b.append(Build.MODEL).append(", Android ").append(Build.VERSION.RELEASE).append(". ")
+         .append(r.scanned).append(" third-party apps scanned.\n\n");
+        b.append("## Device\n\n");
+        if (r.device.isEmpty()) b.append("- No device-level alerts\n");
+        for (Scanner.Flag f : r.device) b.append("- ").append(Scanner.severityName(f.severity)).append(": ").append(f.text).append("\n");
+        b.append("\n## Apps\n\n| Level | App | Package | From | Flags | Holds |\n|---|---|---|---|---|---|\n");
+        for (Scanner.AppReport a : r.apps) {
+            List<String> flags = new ArrayList<>(), holds = new ArrayList<>();
+            for (Scanner.Flag f : a.flags) (f.severity == Scanner.INFO ? holds : flags).add(f.text);
+            if (a.isNew) flags.add(0, "NEW since baseline");
+            b.append("| ").append(Scanner.severityName(a.severity()))
+             .append(" | ").append(a.label).append(a.profile != null ? " (" + a.profile + ")" : "")
+             .append(" | `").append(a.pkg).append("` | ").append(a.installer)
+             .append(" | ").append(TextUtils.join("; ", flags))
+             .append(" | ").append(TextUtils.join(", ", holds)).append(" |\n");
+        }
+        return b.toString();
+    }
+
+    public static String historyLine(Scanner.Result r) {
+        int crit = 0, high = 0, check = 0, fresh = 0;
+        for (Scanner.AppReport a : r.apps) {
+            int s = a.severity();
+            if (s == Scanner.CRITICAL) crit++; else if (s == Scanner.HIGH) high++; else if (s == Scanner.MEDIUM) check++;
+            if (a.isNew) fresh++;
+        }
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
+        return "- " + now + ": " + r.scanned + " apps, " + crit + " critical, " + high + " high, " + check + " check"
+                + (fresh > 0 ? ", " + fresh + " new since baseline" : "")
+                + (r.vpnActive ? ", VPN active" : "") + "\n";
+    }
+
+    /** Saves a dated full report. Returns the user-visible path. */
+    public static String saveReport(Context ctx, Scanner.Result r) throws IOException {
+        String name = "snoopwatch-" + new SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.ROOT).format(new Date()) + ".md";
+        write(ctx, name, markdown(r), false);
+        return "Download/" + FOLDER + "/" + name;
+    }
+
+    /** Appends one summary line to history.md, creating it on first use. */
+    public static String appendHistory(Context ctx, Scanner.Result r) throws IOException {
+        write(ctx, "history.md", historyLine(r), true);
+        return "Download/" + FOLDER + "/history.md";
+    }
+
+    private static void write(Context ctx, String name, String text, boolean append) throws IOException {
+        ContentResolver cr = ctx.getContentResolver();
+        Uri existing = find(cr, name);
+        String content = text;
+        if (append && existing != null) {
+            try (InputStream in = cr.openInputStream(existing)) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192]; int n;
+                while (in != null && (n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+                content = buf.toString("UTF-8") + text;
+            }
+        } else if (append) {
+            content = "# SnoopWatch scan history\n\nOne line per scan. Full reports are saved next to this file with \"Save report\".\n\n" + text;
+        }
+        Uri target = existing;
+        if (target == null) {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            v.put(MediaStore.Downloads.MIME_TYPE, "text/markdown");
+            v.put(MediaStore.Downloads.RELATIVE_PATH, RELATIVE);
+            target = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (target == null) throw new IOException("could not create " + name);
+        }
+        try (OutputStream out = cr.openOutputStream(target, "wt")) {
+            if (out == null) throw new IOException("could not open " + name);
+            out.write(content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static Uri find(ContentResolver cr, String name) {
+        String[] proj = {MediaStore.Downloads._ID};
+        try (Cursor c = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
+                MediaStore.Downloads.DISPLAY_NAME + "=? AND " + MediaStore.Downloads.RELATIVE_PATH + "=?",
+                new String[]{name, RELATIVE}, null)) {
+            if (c != null && c.moveToFirst())
+                return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0));
+        }
+        return null;
+    }
+}

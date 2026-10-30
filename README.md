@@ -7,6 +7,10 @@ icons, and granted dangerous permissions. It also warns if the screen is being r
 while the app is open (Android 15+), and flags apps installed since the last accepted
 baseline.
 
+On the phone, every scan appends a line to Download/SnoopWatch/history.md and the
+"Save report" button writes a dated full report next to it. Open them in My Files, or
+point Obsidian mobile at that folder.
+
 It does not and cannot (without root) read other apps' network traffic or see
 another app's recording session. Android's own privacy indicators cover live mic/camera.
 

@@ -20,6 +20,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -58,6 +59,8 @@ public class MainActivity extends Activity {
         rescan();
     }
 
+    private boolean autosaveDone;
+
     @Override protected void onStart() {
         super.onStart();
         if (Build.VERSION.SDK_INT >= 35) {
@@ -92,6 +95,9 @@ public class MainActivity extends Activity {
 
     private void render(Scanner.Result r) {
         last = r;
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try { Report.appendHistory(this, r); } catch (Exception ignored) { }
+        });
         root.removeAllViews();
         root.addView(banner);
         banner.setVisibility(beingRecorded ? View.VISIBLE : View.GONE);
@@ -112,7 +118,8 @@ public class MainActivity extends Activity {
         root.addView(text("What this can and cannot see", 13, true));
         root.addView(text("Without root, no app can read another app's network packets or watch it record the screen. "
                 + "What it CAN do: list every app that holds the power to do those things, and tell you if the screen is being recorded while SnoopWatch is open. "
-                + "Android's own green dot (top right) is the live microphone/camera indicator.", 12, false));
+                + "Android's own green dot (top right) is the live microphone/camera indicator.\n\n"
+                + "Every scan adds a line to Download/SnoopWatch/history.md on this phone. Save report writes the full list there too.", 12, false));
 
         for (Scanner.Flag f : r.device) root.addView(card(f.severity, Scanner.severityName(f.severity) + "  " + f.text, null, null));
 
@@ -134,7 +141,9 @@ public class MainActivity extends Activity {
         Button rescanBtn = new Button(this); rescanBtn.setText("Rescan"); rescanBtn.setOnClickListener(v -> rescan());
         Button baseBtn = new Button(this); baseBtn.setText("Accept as baseline");
         baseBtn.setOnClickListener(v -> { scanner.acceptBaseline(); rescan(); });
-        actions.addView(rescanBtn); actions.addView(baseBtn);
+        Button saveBtn = new Button(this); saveBtn.setText("Save report");
+        saveBtn.setOnClickListener(v -> saveReport());
+        actions.addView(rescanBtn); actions.addView(baseBtn); actions.addView(saveBtn);
         root.addView(actions);
 
         root.addView(text("Apps, most capable first (tap to open its settings)", 13, true));
@@ -153,6 +162,17 @@ public class MainActivity extends Activity {
         }
         View parent = (View) root.getParent();
         parent.post(() -> parent.scrollTo(0, 0));
+        if (!autosaveDone && getIntent().getBooleanExtra("autosave", false)) { autosaveDone = true; saveReport(); }
+    }
+
+    private void saveReport() {
+        if (last == null) return;
+        try {
+            String path = Report.saveReport(this, last);
+            Toast.makeText(this, "Saved to " + path, Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private View card(int severity, String head, String body, String pkgToOpen) {
