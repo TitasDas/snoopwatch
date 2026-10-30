@@ -18,10 +18,18 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 SDK = Path(os.environ.get("ANDROID_SDK_ROOT", Path.home() / "Android/Sdk"))
-ADB = str(SDK / "platform-tools/adb")
+_ADB_BIN = str(SDK / "platform-tools/adb")
+SERIAL = os.environ.get("ANDROID_SERIAL")
+if "-s" in sys.argv:
+    SERIAL = sys.argv[sys.argv.index("-s") + 1]
+ADB = _ADB_BIN  # kept for subprocess calls below; serial is added in _adb()
+
+
+def _adb():
+    return [_ADB_BIN] + (["-s", SERIAL] if SERIAL else [])
 AAPT2 = str(SDK / "build-tools/36.1.0/aapt2")
 VAULT = Path(os.environ.get("VAULT", Path.home() / "Documents/Obsidian Vault")) / "Phone security"
-CACHE = HERE / "state/labels.tsv"
+CACHE = HERE / "state/labels.tsv"  # shared across devices; package names map to the same labels
 STATE = HERE / "state/last-inventory.json"
 
 TRUSTED = {
@@ -56,7 +64,7 @@ DECLARED = {
 
 
 def sh(*args, check=True):
-    return subprocess.run([ADB, "shell", *args], capture_output=True, text=True, check=check).stdout
+    return subprocess.run([*_adb(), "shell", *args], capture_output=True, text=True, check=check).stdout
 
 
 def pkg_list():
@@ -103,7 +111,7 @@ def labels(pkgs):
         path = sh("pm", "path", p, check=False).splitlines()
         label = ""
         if path:
-            subprocess.run([ADB, "pull", path[0].replace("package:", ""), str(tmp)], capture_output=True)
+            subprocess.run([*_adb(), "pull", path[0].replace("package:", ""), str(tmp)], capture_output=True)
             bad = subprocess.run([AAPT2, "dump", "badging", str(tmp)], capture_output=True, text=True).stdout
             m = re.search(r"application-label:'([^']*)'", bad)
             label = m.group(1) if m else ""
@@ -130,8 +138,13 @@ def device_state():
 
 
 def main():
-    serial = subprocess.run([ADB, "get-serialno"], capture_output=True, text=True).stdout.strip()
+    serial = subprocess.run([*_adb(), "get-serialno"], capture_output=True, text=True).stdout.strip()
     model = sh("getprop", "ro.product.model").strip()
+    # The first device audited (the S24 Ultra) keeps the plain note names; others get the model as a suffix.
+    global STATE
+    suffix = "" if serial == "R0000000000" else f" - {model}"
+    inv_name, log_name = f"App inventory{suffix}.md", f"Audit log{suffix}.md"
+    STATE = STATE.parent / (f"last-inventory{suffix}.json".replace(" ", "_"))
     android = sh("getprop", "ro.build.version.release").strip()
     pkgs = pkg_list()
     lab = labels(sorted(pkgs))
@@ -143,9 +156,9 @@ def main():
     today = datetime.now().strftime("%Y-%m-%d")
 
     VAULT.mkdir(parents=True, exist_ok=True)
-    inv = [f"# App inventory", "",
+    inv = [f"# App inventory{suffix}", "",
            f"Phone: {model} ({serial}), Android {android}. Generated {today} by `snoopwatch/scripts/vault-log.py`.",
-           f"Third-party apps: {len(rows)}. See [[Apps explained]] for the odd-looking ones and [[Audit log]] for changes over time.", "",
+           f"Third-party apps: {len(rows)}. See [[Apps explained]] for the odd-looking ones and [[{log_name[:-3]}]] for changes over time.", "",
            "## Device state", "",
            f"- Accessibility services enabled: {', '.join(state['accessibility']) or 'none'}",
            f"- Notification listeners: {', '.join(state['notif_listeners']) or 'none'}",
@@ -159,10 +172,10 @@ def main():
         src = TRUSTED.get(r["installer"], r["installer"] or "**unknown**")
         inv.append(f"| {r['label'] or '*(no label)*'} | `{r['pkg']}` | {src} | {r['first']} | {r['updated']} | "
                    f"{', '.join(r['declared'])} | {', '.join(r['granted'])} |")
-    (VAULT / "App inventory.md").write_text("\n".join(inv) + "\n")
+    (VAULT / inv_name).write_text("\n".join(inv) + "\n")
 
     if "--inventory-only" in sys.argv:
-        print(f"wrote {VAULT / 'App inventory.md'} ({len(rows)} apps)")
+        print(f"wrote {VAULT / inv_name} ({len(rows)} apps)")
         return
     prev = json.loads(STATE.read_text()) if STATE.exists() else None
     entry = [f"## {today}", ""]
@@ -182,13 +195,13 @@ def main():
             entry.append(f"- Removed: {prev['labels'].get(p, '')} `{p}`")
         for k in changed:
             entry.append(f"- Device state changed: {k}: {prev['state'].get(k)} -> {state[k]}")
-    log = VAULT / "Audit log.md"
+    log = VAULT / log_name
     if not log.exists():
-        log.write_text("# Audit log\n\nOne entry per run of `snoopwatch/scripts/vault-log.py`. Current list: [[App inventory]].\n\n")
+        log.write_text(f"# Audit log{suffix}\n\nOne entry per run of `snoopwatch/scripts/vault-log.py`. Current list: [[{inv_name[:-3]}]].\n\n")
     with log.open("a") as f:
         f.write("\n".join(entry) + "\n\n")
     STATE.write_text(json.dumps({"pkgs": sorted(pkgs), "labels": {p: lab.get(p, "") for p in pkgs}, "state": state}, indent=1))
-    print(f"wrote {VAULT / 'App inventory.md'} ({len(rows)} apps) and appended to {log}")
+    print(f"wrote {VAULT / inv_name} ({len(rows)} apps) and appended to {log}")
 
 
 if __name__ == "__main__":

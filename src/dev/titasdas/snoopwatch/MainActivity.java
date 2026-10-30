@@ -10,12 +10,15 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -36,6 +39,11 @@ public class MainActivity extends Activity {
     private Scanner scanner;
     private Consumer<Integer> recordingCallback;
     private boolean beingRecorded, showKnown, autosaveDone, scanning;
+    private String query = "";
+    private boolean keepScroll;
+    private final Runnable filterTask = this::runFilter;
+
+    private void runFilter() { if (last != null) { keepScroll = true; render(last); } }
     private Scanner.Result last;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -125,6 +133,24 @@ public class MainActivity extends Activity {
         else if (fresh > 0) summary += "\n" + fresh + " app(s) installed since the baseline.";
         root.addView(text(summary, 14, false));
 
+        EditText search = new EditText(this);
+        search.setHint("Search apps by name or package");
+        search.setText(query);
+        search.setSingleLine(true);
+        search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        search.setSelection(query.length());
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b, int d) {}
+            public void afterTextChanged(Editable e) {
+                query = e.toString();
+                ui.removeCallbacks(filterTask);
+                ui.postDelayed(filterTask, 180);
+            }
+        });
+        root.addView(search);
+        if (!query.trim().isEmpty()) search.requestFocus();
+
         root.addView(text("What this can and cannot see", 13, true));
         root.addView(text("Without root, no app can read another app's network packets or watch it record the screen. "
                 + "What it CAN do: list every app that holds the power to do those things, and warn if the screen is being recorded while SnoopWatch is open. "
@@ -177,14 +203,22 @@ public class MainActivity extends Activity {
         root.addView(hs2);
 
         root.addView(text("Apps, most capable first", 13, true));
+
+        String q = query.trim().toLowerCase(java.util.Locale.ROOT);
+        int shown = 0;
         boolean knownHeaderShown = false;
         for (Scanner.AppReport a : r.apps) {
-            if (a.trusted && !knownHeaderShown) {
-                knownHeaderShown = true;
-                Button toggle = button((showKnown ? "Hide " : "Show ") + known + " known app(s)", () -> { showKnown = !showKnown; render(last); });
-                root.addView(toggle);
+            if (!q.isEmpty() && !(a.label.toLowerCase(java.util.Locale.ROOT).contains(q) || a.pkg.toLowerCase(java.util.Locale.ROOT).contains(q)))
+                continue;
+            if (q.isEmpty()) {
+                if (a.trusted && !knownHeaderShown) {
+                    knownHeaderShown = true;
+                    Button toggle = button((showKnown ? "Hide " : "Show ") + known + " known app(s)", () -> { showKnown = !showKnown; render(last); });
+                    root.addView(toggle);
+                }
+                if (a.trusted && !showKnown) continue;
             }
-            if (a.trusted && !showKnown) continue;
+            shown++;
 
             StringBuilder head = new StringBuilder(Scanner.severityName(a.severity())).append("  ").append(a.label);
             List<String> tags = a.tags();
@@ -208,7 +242,8 @@ public class MainActivity extends Activity {
             }
             root.addView(c);
         }
-        scroller.post(() -> scroller.scrollTo(0, 0));
+        if (shown == 0) root.addView(text(q.isEmpty() ? "No apps." : "No app matches \"" + query + "\".", 13, false));
+        if (keepScroll) keepScroll = false; else scroller.post(() -> scroller.scrollTo(0, 0));
         if (!autosaveDone && getIntent().getBooleanExtra("autosave", false)) { autosaveDone = true; saveReport(); }
         if (!autosaveDone && getIntent().getBooleanExtra("guard", false)) { autosaveDone = true; Guard.setEnabled(this, true); }
     }

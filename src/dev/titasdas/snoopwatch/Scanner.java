@@ -23,6 +23,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Process;
 import android.os.UserHandle;
 import android.provider.Settings;
@@ -168,11 +169,12 @@ public final class Scanner {
 
             boolean sideloaded = false;
             try {
-                InstallSourceInfo src = pm.getInstallSourceInfo(a.pkg);
-                String inst = src.getInstallingPackageName();
+                String inst = Build.VERSION.SDK_INT >= 30
+                        ? pm.getInstallSourceInfo(a.pkg).getInstallingPackageName()
+                        : pm.getInstallerPackageName(a.pkg);
                 a.installer = inst == null ? "unknown" : inst;
                 sideloaded = inst == null || !TRUSTED_INSTALLERS.contains(inst);
-            } catch (PackageManager.NameNotFoundException ignored) { }
+            } catch (Exception ignored) { }
             if (sideloaded && a.vendorSigned) {
                 a.flags.add(new Flag(INFO, "Installed by the phone maker's own tools (Good Lock style module)", "installer is " + a.installer + " but its signing key matches a preinstalled system app"));
             } else if (sideloaded && a.hidden) {
