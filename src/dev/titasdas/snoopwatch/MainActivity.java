@@ -12,8 +12,8 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
@@ -22,31 +22,37 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
 
+    private ScrollView scroller;
     private LinearLayout root;
     private TextView banner;
     private Scanner scanner;
     private Consumer<Integer> recordingCallback;
-    private boolean beingRecorded;
+    private boolean beingRecorded, showKnown, autosaveDone, scanning;
     private Scanner.Result last;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         scanner = new Scanner(this);
 
-        ScrollView sv = new ScrollView(this);
+        scroller = new ScrollView(this);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFocusableInTouchMode(true);
-        root.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        root.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         int p = dp(16);
         root.setPadding(p, p, p, p);
-        sv.addView(root);
-        setContentView(sv);
+        scroller.addView(root);
+        setContentView(scroller);
 
         banner = new TextView(this);
         banner.setVisibility(View.GONE);
@@ -59,8 +65,6 @@ public class MainActivity extends Activity {
         rescan();
     }
 
-    private boolean autosaveDone;
-
     @Override protected void onStart() {
         super.onStart();
         if (Build.VERSION.SDK_INT >= 35) {
@@ -70,7 +74,7 @@ public class MainActivity extends Activity {
                 banner.setVisibility(beingRecorded ? View.VISIBLE : View.GONE);
             });
             try {
-                int state = wm.addScreenRecordingCallback(Executors.newSingleThreadExecutor(), recordingCallback);
+                int state = wm.addScreenRecordingCallback(worker, recordingCallback);
                 recordingCallback.accept(state);
             } catch (Exception e) { recordingCallback = null; }
         }
@@ -84,84 +88,105 @@ public class MainActivity extends Activity {
     }
 
     private void rescan() {
+        if (scanning) return;
+        scanning = true;
         root.removeAllViews();
-        TextView t = text("Scanning…", 16, false);
-        root.addView(t);
-        Executors.newSingleThreadExecutor().execute(() -> {
-            Scanner.Result r = scanner.scan();
-            new Handler(Looper.getMainLooper()).post(() -> render(r));
+        root.addView(text("Scanning…", 16, false));
+        worker.execute(() -> {
+            Scanner.Result r;
+            try { r = scanner.scan(); }
+            catch (Exception e) {
+                ui.post(() -> { scanning = false; root.removeAllViews(); root.addView(text("Scan failed: " + e, 14, false)); });
+                return;
+            }
+            try { Report.appendHistory(this, r); } catch (Exception ignored) { }
+            ui.post(() -> { scanning = false; render(r); });
         });
     }
 
     private void render(Scanner.Result r) {
         last = r;
-        Executors.newSingleThreadExecutor().execute(() -> {
-            try { Report.appendHistory(this, r); } catch (Exception ignored) { }
-        });
         root.removeAllViews();
         root.addView(banner);
         banner.setVisibility(beingRecorded ? View.VISIBLE : View.GONE);
 
-        int crit = 0, high = 0, check = 0, fresh = 0;
+        int crit = 0, high = 0, check = 0, fresh = 0, known = 0;
         for (Scanner.AppReport a : r.apps) {
+            if (a.trusted) { known++; continue; }
             int s = a.severity();
             if (s == Scanner.CRITICAL) crit++; else if (s == Scanner.HIGH) high++; else if (s == Scanner.MEDIUM) check++;
             if (a.isNew) fresh++;
         }
-        TextView title = text("SnoopWatch", 24, true);
-        root.addView(title);
-        String summary = r.scanned + " third-party apps scanned.  " + crit + " critical, " + high + " high, " + check + " to check.";
+        root.addView(text("SnoopWatch", 24, true));
+        String summary = r.scanned + " third-party apps scanned.  " + crit + " critical, " + high + " high, " + check + " to check"
+                + (known > 0 ? ", " + known + " marked known." : ".");
         if (r.firstRun) summary += "\nFirst run: this app set is now the baseline. New installs will be flagged next time.";
         else if (fresh > 0) summary += "\n" + fresh + " app(s) installed since the baseline.";
         root.addView(text(summary, 14, false));
 
         root.addView(text("What this can and cannot see", 13, true));
         root.addView(text("Without root, no app can read another app's network packets or watch it record the screen. "
-                + "What it CAN do: list every app that holds the power to do those things, and tell you if the screen is being recorded while SnoopWatch is open. "
+                + "What it CAN do: list every app that holds the power to do those things, and warn if the screen is being recorded while SnoopWatch is open. "
                 + "Android's own green dot (top right) is the live microphone/camera indicator.\n\n"
-                + "Every scan adds a line to Download/SnoopWatch/history.md on this phone. Save report writes the full list there too.", 12, false));
+                + "Every scan adds a line to Download/SnoopWatch/history.md on this phone. Save report writes the full list there too. "
+                + "Tap an app to open its settings. Mark apps you recognise as known so only surprises stand out.", 12, false));
 
         for (Scanner.Flag f : r.device) root.addView(card(f.severity, Scanner.severityName(f.severity) + "  " + f.text, null, null));
 
         root.addView(text("Settings pages worth checking", 13, true));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.addView(button("Accessibility", Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        row.addView(button("Notif. access", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-        row.addView(button("Usage access", Settings.ACTION_USAGE_ACCESS_SETTINGS));
-        row.addView(button("VPN", Settings.ACTION_VPN_SETTINGS));
-        row.addView(button("Overlay", Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
-        row.addView(button("Device admins", Settings.ACTION_SECURITY_SETTINGS));
+        row.addView(button("Accessibility", () -> open(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        row.addView(button("Notif. access", () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        row.addView(button("Usage access", () -> open(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+        row.addView(button("VPN", () -> open(Settings.ACTION_VPN_SETTINGS)));
+        row.addView(button("Overlay", () -> open(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)));
+        row.addView(button("Device admins", () -> open(Settings.ACTION_SECURITY_SETTINGS)));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.addView(row);
         root.addView(hs);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button rescanBtn = new Button(this); rescanBtn.setText("Rescan"); rescanBtn.setOnClickListener(v -> rescan());
-        Button baseBtn = new Button(this); baseBtn.setText("Accept as baseline");
-        baseBtn.setOnClickListener(v -> { scanner.acceptBaseline(); rescan(); });
-        Button saveBtn = new Button(this); saveBtn.setText("Save report");
-        saveBtn.setOnClickListener(v -> saveReport());
-        actions.addView(rescanBtn); actions.addView(baseBtn); actions.addView(saveBtn);
-        root.addView(actions);
+        actions.addView(button("Rescan", this::rescan));
+        actions.addView(button("Accept as baseline", () -> { scanner.acceptBaseline(); rescan(); }));
+        actions.addView(button("Save report", this::saveReport));
+        HorizontalScrollView hs2 = new HorizontalScrollView(this);
+        hs2.addView(actions);
+        root.addView(hs2);
 
-        root.addView(text("Apps, most capable first (tap to open its settings)", 13, true));
+        root.addView(text("Apps, most capable first", 13, true));
+        boolean knownHeaderShown = false;
         for (Scanner.AppReport a : r.apps) {
-            StringBuilder head = new StringBuilder();
-            head.append(Scanner.severityName(a.severity())).append("  ").append(a.label);
-            if (a.isNew) head.append("  [NEW]");
-            if (a.profile != null) head.append("  [").append(a.profile).append("]");
+            if (a.trusted && !knownHeaderShown) {
+                knownHeaderShown = true;
+                Button toggle = button((showKnown ? "Hide " : "Show ") + known + " known app(s)", () -> { showKnown = !showKnown; render(last); });
+                root.addView(toggle);
+            }
+            if (a.trusted && !showKnown) continue;
+
+            StringBuilder head = new StringBuilder(Scanner.severityName(a.severity())).append("  ").append(a.label);
+            List<String> tags = a.tags();
+            if (!tags.isEmpty()) head.append("  [").append(TextUtils.join("] [", tags)).append("]");
+
             StringBuilder body = new StringBuilder(a.pkg).append("\nfrom: ").append(a.installer);
-            java.util.List<String> info = new java.util.ArrayList<>();
+            if (!a.installed.isEmpty()) body.append("   installed ").append(a.installed).append(", updated ").append(a.updated);
+            List<String> info = new ArrayList<>();
             for (Scanner.Flag f : a.flags) {
                 if (f.severity == Scanner.INFO) info.add(f.text); else body.append("\n• ").append(f.text);
             }
             if (!info.isEmpty()) body.append("\nholds: ").append(TextUtils.join(", ", info));
-            root.addView(card(a.severity(), head.toString(), body.toString(), a.profile == null ? a.pkg : null));
+
+            View c = card(a.trusted ? Scanner.INFO : a.severity(), head.toString(), body.toString(), a.profile == null ? a.pkg : null);
+            if (a.severity() >= Scanner.MEDIUM || a.trusted) {
+                String key = a.profile == null ? a.pkg : "profile:" + a.pkg;
+                Button b = button(a.trusted ? "Forget" : "Mark as known", () -> { scanner.setTrusted(key, !a.trusted); rescan(); });
+                b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                ((LinearLayout) c).addView(b);
+            }
+            root.addView(c);
         }
-        View parent = (View) root.getParent();
-        parent.post(() -> parent.scrollTo(0, 0));
+        scroller.post(() -> scroller.scrollTo(0, 0));
         if (!autosaveDone && getIntent().getBooleanExtra("autosave", false)) { autosaveDone = true; saveReport(); }
     }
 
@@ -173,6 +198,11 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void open(String action) {
+        try { startActivity(new Intent(action)); }
+        catch (Exception e) { Toast.makeText(this, "That settings page is not available on this phone", Toast.LENGTH_SHORT).show(); }
     }
 
     private View card(int severity, String head, String body, String pkgToOpen) {
@@ -192,8 +222,7 @@ public class MainActivity extends Activity {
             default: bg = 0x1A808080;
         }
         c.setBackgroundColor(bg);
-        TextView h = text(head, 15, true);
-        c.addView(h);
+        c.addView(text(head, 15, true));
         if (body != null) c.addView(text(body, 12, false));
         if (pkgToOpen != null) {
             c.setClickable(true);
@@ -205,10 +234,10 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private Button button(String label, String action) {
+    private Button button(String label, Runnable action) {
         Button b = new Button(this);
         b.setText(label);
-        b.setOnClickListener(v -> { try { startActivity(new Intent(action)); } catch (Exception ignored) { } });
+        b.setOnClickListener(v -> action.run());
         return b;
     }
 

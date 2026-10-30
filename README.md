@@ -14,6 +14,22 @@ point Obsidian mobile at that folder.
 It does not and cannot (without root) read other apps' network traffic or see
 another app's recording session. Android's own privacy indicators cover live mic/camera.
 
+## What the levels mean
+
+- CRITICAL: an accessibility service is on, or the app owns the device or a profile.
+- HIGH: active device admin, notification access, running the active VPN, hidden and
+  sideloaded, or a name that matches monitoring software.
+- CHECK: can act as a VPN or record the screen, has usage access or overlay, is
+  sideloaded, or is new since the baseline.
+- ok: only ordinary runtime permissions, listed under "holds".
+
+Tags: NEW (since baseline), known (you marked it), hidden (no launcher icon), disabled,
+signed like a preinstalled app (same signing key as a system app, so a Samsung or Google
+module rather than a sideload), Work profile.
+
+"Mark as known" moves an app to the bottom and out of the counts, so only surprises
+stand out. "Accept as baseline" resets what counts as NEW.
+
 ## Build and install
 
     ./build.sh

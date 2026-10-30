@@ -37,14 +37,15 @@ public final class Report {
         b.append("## Device\n\n");
         if (r.device.isEmpty()) b.append("- No device-level alerts\n");
         for (Scanner.Flag f : r.device) b.append("- ").append(Scanner.severityName(f.severity)).append(": ").append(f.text).append("\n");
-        b.append("\n## Apps\n\n| Level | App | Package | From | Flags | Holds |\n|---|---|---|---|---|---|\n");
+        b.append("\n## Apps\n\n| Level | App | Tags | Package | From | Installed | Updated | Flags | Holds |\n|---|---|---|---|---|---|---|---|---|\n");
         for (Scanner.AppReport a : r.apps) {
             List<String> flags = new ArrayList<>(), holds = new ArrayList<>();
             for (Scanner.Flag f : a.flags) (f.severity == Scanner.INFO ? holds : flags).add(f.text);
-            if (a.isNew) flags.add(0, "NEW since baseline");
             b.append("| ").append(Scanner.severityName(a.severity()))
-             .append(" | ").append(a.label).append(a.profile != null ? " (" + a.profile + ")" : "")
+             .append(" | ").append(a.label)
+             .append(" | ").append(TextUtils.join(", ", a.tags()))
              .append(" | `").append(a.pkg).append("` | ").append(a.installer)
+             .append(" | ").append(a.installed).append(" | ").append(a.updated)
              .append(" | ").append(TextUtils.join("; ", flags))
              .append(" | ").append(TextUtils.join(", ", holds)).append(" |\n");
         }
@@ -54,6 +55,7 @@ public final class Report {
     public static String historyLine(Scanner.Result r) {
         int crit = 0, high = 0, check = 0, fresh = 0;
         for (Scanner.AppReport a : r.apps) {
+            if (a.trusted) continue;
             int s = a.severity();
             if (s == Scanner.CRITICAL) crit++; else if (s == Scanner.HIGH) high++; else if (s == Scanner.MEDIUM) check++;
             if (a.isNew) fresh++;

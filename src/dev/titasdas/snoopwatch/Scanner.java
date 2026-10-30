@@ -6,6 +6,7 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.InstallSourceInfo;
 import android.content.pm.LauncherActivityInfo;
@@ -13,6 +14,7 @@ import android.content.pm.LauncherApps;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.content.pm.Signature;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -21,9 +23,12 @@ import android.os.UserHandle;
 import android.provider.Settings;
 import android.view.accessibility.AccessibilityManager;
 
+import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -42,14 +47,24 @@ public final class Scanner {
     }
 
     public static final class AppReport {
-        public String pkg, label, installer = "unknown", profile = null;
-        public boolean isNew, hidden;
+        public String pkg, label, installer = "unknown", profile = null, installed = "", updated = "";
+        public boolean isNew, hidden, disabled, trusted, vendorSigned;
         public final List<Flag> flags = new ArrayList<>();
         public int severity() {
             int s = INFO;
             for (Flag f : flags) s = Math.max(s, f.severity);
             if (isNew && s < MEDIUM) s = MEDIUM;
             return s;
+        }
+        public List<String> tags() {
+            List<String> t = new ArrayList<>();
+            if (isNew) t.add("NEW");
+            if (trusted) t.add("known");
+            if (hidden) t.add("hidden");
+            if (disabled) t.add("disabled");
+            if (vendorSigned) t.add("signed like a preinstalled app");
+            if (profile != null) t.add(profile);
+            return t;
         }
     }
 
@@ -58,6 +73,7 @@ public final class Scanner {
         public final List<Flag> device = new ArrayList<>();
         public boolean vpnActive, deviceManaged, firstRun, appOpsReadable = true;
         public int scanned;
+        public Set<String> vpnOwners = new HashSet<>();
     }
 
     private static final Set<String> TRUSTED_INSTALLERS = new HashSet<>(Arrays.asList(
@@ -65,9 +81,9 @@ public final class Scanner {
             "com.samsung.android.app.updatecenter", "com.android.chrome"));
 
     private static final Pattern SUSPICIOUS_NAME = Pattern.compile(
-            "(?i)(spy|stalk|stealth|hidden|keylog|cerberus|hoverwatch|flexi|xnspy|spyic|spyzie|cocospy|"
+            "(?i)(\\bspy|stalk|stealth|keylog|cerberus|hoverwatch|flexispy|xnspy|spyic|spyzie|cocospy|"
           + "truthspy|mobistealth|ikeymonitor|mobile ?tracker|phone ?tracker|parental control|"
-          + "^system ?(service|update|sync)s?$|^sync ?services?$|^device ?health$|^update ?service$|^wi-?fi ?service$)");
+          + "^system ?(service|update|sync)s?$|^sync ?services?$|^device ?health$|^update ?service$|^wi-?fi ?service$|^settings$)");
 
     private static final Set<String> KNOWN_MONITORING_PKGS = new HashSet<>(Arrays.asList(
             "com.lsdroid.cerberus"));
@@ -88,6 +104,7 @@ public final class Scanner {
 
     private final Context ctx;
     private final PackageManager pm;
+    private final SimpleDateFormat day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
 
     public Scanner(Context ctx) {
         this.ctx = ctx.getApplicationContext();
@@ -101,15 +118,20 @@ public final class Scanner {
         Set<String> admins = activeAdminPackages();
         DevicePolicyManager dpm = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
         AppOpsManager ops = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
-        r.vpnActive = vpnActive();
+        findVpn(r);
 
         SharedPreferences prefs = ctx.getSharedPreferences("baseline", Context.MODE_PRIVATE);
         Set<String> known = prefs.getStringSet("pkgs", null);
+        Set<String> trusted = prefs.getStringSet("trusted", Collections.emptySet());
         r.firstRun = known == null;
         Set<String> seen = new HashSet<>();
 
         List<ApplicationInfo> all = pm.getInstalledApplications(0);
+        Set<String> systemSigners = new HashSet<>();
         if (dpm != null) for (ApplicationInfo ai : all) if (dpm.isDeviceOwnerApp(ai.packageName)) r.deviceManaged = true;
+        for (ApplicationInfo ai : all)
+            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) systemSigners.addAll(signers(ai.packageName));
+
         for (ApplicationInfo ai : all) {
             boolean system = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
             if (system || ai.packageName.equals(ctx.getPackageName())) continue;
@@ -120,16 +142,26 @@ public final class Scanner {
             a.pkg = ai.packageName;
             a.label = String.valueOf(pm.getApplicationLabel(ai));
             a.isNew = known != null && !known.contains(a.pkg);
+            a.trusted = trusted.contains(a.pkg);
             a.hidden = pm.getLaunchIntentForPackage(a.pkg) == null;
+            a.disabled = !ai.enabled;
+            Set<String> mySigners = signers(a.pkg);
+            for (String s : mySigners) if (systemSigners.contains(s)) a.vendorSigned = true;
 
+            boolean sideloaded = false;
             try {
                 InstallSourceInfo src = pm.getInstallSourceInfo(a.pkg);
                 String inst = src.getInstallingPackageName();
-                a.installer = inst == null ? "unknown / sideloaded" : inst;
-                if (inst == null || !TRUSTED_INSTALLERS.contains(inst)) {
-                    a.flags.add(new Flag(MEDIUM, "Not from an app store (installer: " + a.installer + ")"));
-                }
+                a.installer = inst == null ? "unknown" : inst;
+                sideloaded = inst == null || !TRUSTED_INSTALLERS.contains(inst);
             } catch (PackageManager.NameNotFoundException ignored) { }
+            if (sideloaded && a.vendorSigned) {
+                a.flags.add(new Flag(INFO, "Signed with the same key as a preinstalled app, so installed by the maker's own tools (Good Lock style)"));
+            } else if (sideloaded && a.hidden) {
+                a.flags.add(new Flag(HIGH, "Not from an app store AND no icon in the app drawer: the classic spyware pattern"));
+            } else if (sideloaded) {
+                a.flags.add(new Flag(MEDIUM, "Not from an app store (installer: " + a.installer + ")"));
+            }
 
             if (accessibility.contains(a.pkg))
                 a.flags.add(new Flag(CRITICAL, "Accessibility service ON: can read everything on screen and type for you"));
@@ -139,8 +171,10 @@ public final class Scanner {
                 a.flags.add(new Flag(CRITICAL, "Device/profile owner: full management control of this phone"));
             if (listeners.contains(a.pkg))
                 a.flags.add(new Flag(HIGH, "Notification access ON: reads every notification, including messages"));
-            if (KNOWN_MONITORING_PKGS.contains(a.pkg) || SUSPICIOUS_NAME.matcher(a.label).find())
-                a.flags.add(new Flag(HIGH, "Name matches known monitoring / disguised software"));
+            if (KNOWN_MONITORING_PKGS.contains(a.pkg) || SUSPICIOUS_NAME.matcher(a.label.trim()).find())
+                a.flags.add(new Flag(HIGH, "Name matches known monitoring or disguised software"));
+            if (r.vpnOwners.contains(a.pkg))
+                a.flags.add(new Flag(HIGH, "Running the active VPN right now: all network traffic passes through it"));
 
             PackageInfo pi = null;
             try {
@@ -149,13 +183,18 @@ public final class Scanner {
             } catch (Exception ignored) { }
 
             if (pi != null) {
-                boolean vpn = false, projection = false, accDeclared = false;
+                a.installed = day.format(new Date(pi.firstInstallTime));
+                a.updated = day.format(new Date(pi.lastUpdateTime));
+                boolean vpn = false, projection = false, accDeclared = false, adminDeclared = false, listenerDeclared = false;
                 if (pi.services != null) for (ServiceInfo si : pi.services) {
                     if ("android.permission.BIND_VPN_SERVICE".equals(si.permission)) vpn = true;
                     if ("android.permission.BIND_ACCESSIBILITY_SERVICE".equals(si.permission)) accDeclared = true;
+                    if ("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE".equals(si.permission)) listenerDeclared = true;
                     if ((si.getForegroundServiceType() & ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) != 0) projection = true;
                 }
-                if (pi.requestedPermissions != null) {
+                if (pi.receivers != null) for (ActivityInfo ri : pi.receivers)
+                    if ("android.permission.BIND_DEVICE_ADMIN".equals(ri.permission)) adminDeclared = true;
+                if (pi.requestedPermissions != null && pi.requestedPermissionsFlags != null) {
                     for (int i = 0; i < pi.requestedPermissions.length; i++) {
                         String p = pi.requestedPermissions[i];
                         boolean granted = (pi.requestedPermissionsFlags[i] & PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0;
@@ -164,11 +203,15 @@ public final class Scanner {
                         for (String[] d : DANGEROUS) if (d[0].equals(p)) a.flags.add(new Flag(INFO, d[1]));
                     }
                 }
-                if (vpn) a.flags.add(new Flag(r.vpnActive ? HIGH : MEDIUM,
-                        "Can act as a VPN: able to see and route all network traffic" + (r.vpnActive ? " (a VPN is active now)" : "")));
-                if (projection) a.flags.add(new Flag(MEDIUM, "Can record or cast the screen once you approve a prompt"));
+                if (vpn && !r.vpnOwners.contains(a.pkg))
+                    a.flags.add(new Flag(MEDIUM, "Can act as a VPN: would see and route all network traffic while it runs"));
+                if (projection) a.flags.add(new Flag(MEDIUM, "Can record or cast the screen after you accept a system prompt"));
                 if (accDeclared && !accessibility.contains(a.pkg))
-                    a.flags.add(new Flag(INFO, "Has an accessibility service (currently off)"));
+                    a.flags.add(new Flag(INFO, "Accessibility service built in (off)"));
+                if (adminDeclared && !admins.contains(a.pkg))
+                    a.flags.add(new Flag(INFO, "Device admin component built in (inactive)"));
+                if (listenerDeclared && !listeners.contains(a.pkg))
+                    a.flags.add(new Flag(INFO, "Notification listener built in (off)"));
             }
 
             if (ops != null) {
@@ -181,24 +224,26 @@ public final class Scanner {
                     r.appOpsReadable = false;
                 }
             }
-
-            if (a.hidden) a.flags.add(new Flag(a.flags.isEmpty() ? INFO : MEDIUM, "No icon in the app drawer"));
             r.apps.add(a);
         }
 
-        addOtherProfiles(r, accessibility);
+        addOtherProfiles(r, trusted);
 
         if (!accessibility.isEmpty()) {
             List<String> l = new ArrayList<>(accessibility); Collections.sort(l);
             r.device.add(new Flag(CRITICAL, "Accessibility services enabled: " + String.join(", ", l)));
         }
         if (r.deviceManaged) r.device.add(new Flag(CRITICAL, "This phone has a device owner (fully managed)"));
-        if (r.vpnActive) r.device.add(new Flag(MEDIUM, "A VPN is active: whichever app runs it sees all traffic"));
+        if (r.vpnActive) {
+            String who = r.vpnOwners.isEmpty() ? "owner not visible to this app" : String.join(", ", r.vpnOwners);
+            r.device.add(new Flag(MEDIUM, "A VPN is active (" + who + "). Whoever runs it sees all traffic."));
+        }
         if (!r.appOpsReadable) r.device.add(new Flag(INFO, "Usage-access and overlay checks were blocked by the system on this build"));
 
         if (r.firstRun) prefs.edit().putStringSet("pkgs", seen).apply();
 
         Collections.sort(r.apps, (x, y) -> {
+            if (x.trusted != y.trusted) return x.trusted ? 1 : -1;
             int d = y.severity() - x.severity();
             return d != 0 ? d : x.label.compareToIgnoreCase(y.label);
         });
@@ -213,7 +258,50 @@ public final class Scanner {
         ctx.getSharedPreferences("baseline", Context.MODE_PRIVATE).edit().putStringSet("pkgs", seen).apply();
     }
 
-    private void addOtherProfiles(Result r, Set<String> accessibility) {
+    /** Mark or unmark an app as known, so it sorts last and leaves the alert counts. */
+    public void setTrusted(String pkg, boolean trusted) {
+        SharedPreferences prefs = ctx.getSharedPreferences("baseline", Context.MODE_PRIVATE);
+        Set<String> t = new HashSet<>(prefs.getStringSet("trusted", Collections.emptySet()));
+        if (trusted) t.add(pkg); else t.remove(pkg);
+        prefs.edit().putStringSet("trusted", t).apply();
+    }
+
+    private Set<String> signers(String pkg) {
+        Set<String> out = new HashSet<>();
+        try {
+            PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+            if (pi.signingInfo == null) return out;
+            Signature[] sigs = pi.signingInfo.getApkContentsSigners();
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            for (Signature s : sigs) {
+                byte[] d = md.digest(s.toByteArray());
+                StringBuilder b = new StringBuilder();
+                for (byte x : d) b.append(String.format("%02x", x));
+                out.add(b.toString());
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private void findVpn(Result r) {
+        ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        List<Network> nets = new ArrayList<>(Arrays.asList(cm.getAllNetworks()));
+        Network active = cm.getActiveNetwork();
+        if (active != null && !nets.contains(active)) nets.add(active);
+        for (Network n : nets) {
+            NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+            if (nc == null || !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+            r.vpnActive = true;
+            int uid = nc.getOwnerUid();
+            if (uid > 0) {
+                String[] pkgs = pm.getPackagesForUid(uid);
+                if (pkgs != null) r.vpnOwners.addAll(Arrays.asList(pkgs));
+            }
+        }
+    }
+
+    private void addOtherProfiles(Result r, Set<String> trusted) {
         LauncherApps la = (LauncherApps) ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE);
         if (la == null) return;
         UserHandle me = Process.myUserHandle();
@@ -230,9 +318,10 @@ public final class Scanner {
                 a.label = String.valueOf(lai.getLabel());
                 a.profile = "Work profile";
                 a.installer = "n/a";
-                a.flags.add(new Flag(INFO, "In a separate profile; permissions cannot be read from here"));
-                if (SUSPICIOUS_NAME.matcher(a.label).find())
-                    a.flags.add(new Flag(HIGH, "Name matches known monitoring / disguised software"));
+                a.trusted = trusted.contains("profile:" + a.pkg);
+                a.flags.add(new Flag(INFO, "Separate profile: permissions cannot be read from here"));
+                if (SUSPICIOUS_NAME.matcher(a.label.trim()).find())
+                    a.flags.add(new Flag(HIGH, "Name matches known monitoring or disguised software"));
                 r.apps.add(a);
             }
         }
@@ -247,8 +336,7 @@ public final class Scanner {
                     s.add(i.getResolveInfo().serviceInfo.packageName);
             }
         }
-        String raw = Settings.Secure.getString(ctx.getContentResolver(), "enabled_accessibility_services");
-        addComponents(s, raw);
+        addComponents(s, Settings.Secure.getString(ctx.getContentResolver(), "enabled_accessibility_services"));
         return s;
     }
 
@@ -275,16 +363,6 @@ public final class Scanner {
         return s;
     }
 
-    private boolean vpnActive() {
-        ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-        if (cm == null) return false;
-        for (Network n : cm.getAllNetworks()) {
-            NetworkCapabilities nc = cm.getNetworkCapabilities(n);
-            if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true;
-        }
-        return false;
-    }
-
     public static String severityName(int s) {
         switch (s) {
             case CRITICAL: return "CRITICAL";
@@ -293,6 +371,4 @@ public final class Scanner {
             default: return "ok";
         }
     }
-
-    public static String lower(String s) { return s.toLowerCase(Locale.ROOT); }
 }
