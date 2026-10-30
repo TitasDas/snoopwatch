@@ -151,6 +151,8 @@ public class MainActivity extends Activity {
             if (!info.isEmpty()) body.append("\nholds: ").append(TextUtils.join(", ", info));
             root.addView(card(a.severity(), head.toString(), body.toString(), a.profile == null ? a.pkg : null));
         }
+        View parent = (View) root.getParent();
+        parent.post(() -> parent.scrollTo(0, 0));
     }
 
     private View card(int severity, String head, String body, String pkgToOpen) {
