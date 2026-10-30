@@ -100,6 +100,7 @@ public final class Scanner {
             {"android.permission.READ_PHONE_STATE", "Phone state / number"},
             {"android.permission.READ_CALENDAR", "Calendar"},
             {"android.permission.BODY_SENSORS", "Body sensors"},
+            {"android.permission.QUERY_ALL_PACKAGES", "List of every app you have installed"},
     };
 
     private final Context ctx;

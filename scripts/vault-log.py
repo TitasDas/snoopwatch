@@ -44,6 +44,7 @@ CAPS = {
     "android.permission.READ_PHONE_STATE": "phone state",
     "android.permission.SYSTEM_ALERT_WINDOW": "overlay",
     "android.permission.PACKAGE_USAGE_STATS": "usage access",
+    "android.permission.QUERY_ALL_PACKAGES": "sees all installed apps",
 }
 DECLARED = {
     "android.permission.BIND_VPN_SERVICE": "VPN",
