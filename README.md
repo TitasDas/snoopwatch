@@ -50,6 +50,21 @@ the right place.
 Known stalkerware is matched by package name and signing certificate against Echap's
 indicator list (see CREDITS.md). Refresh it with `scripts/update-ioc.py` and rebuild.
 
+## Hiding the app
+
+Two ways, depending on what you want:
+
+- **Universal (built in, any launcher):** the "Hide the icon" button removes SnoopWatch
+  from the app drawer and home screen on every launcher by disabling its launcher
+  activity-alias. The app and the boot guard keep running. Reopen it by opening the phone
+  Dialer and typing `*#*#766627#*#*` (766627 spells SNOOP); a registered secret-code
+  receiver launches it. Write the code down first, because once hidden the app no longer
+  appears in the app-drawer search.
+- **Samsung launcher only (stays in the search bar):** One UI's built-in Settings >
+  Home screen > Hide apps keeps the app out of the Apps grid but still findable in the
+  Finder search bar. This is a launcher setting no app can toggle without root, so set it
+  there. On a phone whose home launcher is not the Samsung one, use the universal method.
+
 ## Build and install
 
     ./build.sh

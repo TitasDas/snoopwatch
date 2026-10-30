@@ -180,6 +180,24 @@ public class MainActivity extends Activity {
         if (Guard.enabled(this)) guardRow.addView(button("Check now", () -> worker.execute(() -> { int n = Guard.check(this, "manual"); ui.post(() -> { Toast.makeText(this, n + " alert(s)", Toast.LENGTH_SHORT).show(); rescan(); }); })));
         root.addView(guardRow);
 
+        root.addView(text("Hide from the app drawer", 13, true));
+        boolean hidden = Hide.isHidden(this);
+        root.addView(text(hidden
+                ? "The icon is hidden. Reopen SnoopWatch any time: open the phone's Dialer and type *#*#" + Hide.CODE + "#*#* (that spells SNOOP). It opens straight away. The guard keeps running while hidden."
+                : "This removes the SnoopWatch icon from the app drawer and home screen on every launcher. "
+                + "To reopen it afterwards, open the Dialer and type *#*#" + Hide.CODE + "#*#*. Write that code down first. "
+                + "The background guard keeps running either way.", 12, false));
+        LinearLayout hideRow = new LinearLayout(this);
+        hideRow.setOrientation(LinearLayout.HORIZONTAL);
+        hideRow.addView(button(hidden ? "Show the icon again" : "Hide the icon", () -> {
+            boolean nowHide = !Hide.isHidden(this);
+            Hide.setHidden(this, nowHide);
+            Toast.makeText(this, nowHide ? "Icon hidden. Reopen with *#*#" + Hide.CODE + "#*#* in the Dialer." : "Icon shown again.", Toast.LENGTH_LONG).show();
+            rescan();
+        }));
+        hideRow.addView(button("Test the dial code", () -> { try { startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode("*#*#" + Hide.CODE + "#*#*")))); } catch (Exception e) { Toast.makeText(this, "No dialer found", Toast.LENGTH_SHORT).show(); } }));
+        root.addView(hideRow);
+
         root.addView(text("Settings pages worth checking", 13, true));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
