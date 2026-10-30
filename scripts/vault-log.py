@@ -6,7 +6,7 @@ Writes two notes under "<vault>/Phone security/":
   Audit log.md       dated entry appended each run: added / removed apps and device-state changes
                      (skipped with --inventory-only)
 
-App labels come from the APKs (pulled once and cached in build/labels.tsv).
+App labels come from the APKs (pulled once and cached in state/labels.tsv). State lives in state/, not build/, because build.sh wipes build/.
 """
 import json
 import os
@@ -21,8 +21,8 @@ SDK = Path(os.environ.get("ANDROID_SDK_ROOT", Path.home() / "Android/Sdk"))
 ADB = str(SDK / "platform-tools/adb")
 AAPT2 = str(SDK / "build-tools/36.1.0/aapt2")
 VAULT = Path(os.environ.get("VAULT", Path.home() / "Documents/Obsidian Vault")) / "Phone security"
-CACHE = HERE / "build/labels.tsv"
-STATE = HERE / "build/last-inventory.json"
+CACHE = HERE / "state/labels.tsv"
+STATE = HERE / "state/last-inventory.json"
 
 TRUSTED = {
     "com.android.vending": "Play Store",
@@ -95,7 +95,7 @@ def labels(pkgs):
             k, _, v = line.partition("\t")
             cache[k] = v
     CACHE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = HERE / "build/apk-tmp.apk"
+    tmp = HERE / "state/apk-tmp.apk"
     for p in pkgs:
         if p in cache:
             continue
