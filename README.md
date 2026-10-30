@@ -30,6 +30,26 @@ module rather than a sideload), Work profile.
 "Mark as known" moves an app to the bottom and out of the counts, so only surprises
 stand out. "Accept as baseline" resets what counts as NEW.
 
+## Boot guard
+
+"Turn guard on" starts a small foreground service that comes back at every boot and
+re-checks on each event: app installed or replaced, accessibility or notification access
+changed, device admin or owner changed, VPN came up, Bluetooth device paired, account
+added or removed. Every change is a notification and a dated line in
+Download/SnoopWatch/alerts.md stating the evidence. A scheduled job repeats the check
+every 15 minutes in case the service is killed. Allow the app to run unrestricted in
+battery settings so One UI does not put it to sleep.
+
+## Evidence and "checks for you"
+
+Every flag carries a "why" with the exact evidence (which system list, setting or
+permission produced it). Things no app can verify (accounts, linked PCs, account device
+lists, Secure Folder) are listed under "Checks for you" with the reason and a button to
+the right place.
+
+Known stalkerware is matched by package name and signing certificate against Echap's
+indicator list (see CREDITS.md). Refresh it with `scripts/update-ioc.py` and rebuild.
+
 ## Build and install
 
     ./build.sh

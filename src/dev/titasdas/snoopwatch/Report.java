@@ -36,11 +36,13 @@ public final class Report {
          .append(r.scanned).append(" third-party apps scanned.\n\n");
         b.append("## Device\n\n");
         if (r.device.isEmpty()) b.append("- No device-level alerts\n");
-        for (Scanner.Flag f : r.device) b.append("- ").append(Scanner.severityName(f.severity)).append(": ").append(f.text).append("\n");
+        for (Scanner.Flag f : r.device) b.append("- ").append(Scanner.severityName(f.severity)).append(": ").append(f.text).append(" (why: ").append(f.why).append(")\n");
+        b.append("\n## Checks for you (not verifiable by an app)\n\n");
+        for (Scanner.ManualCheck m : r.manual) b.append("- ").append(Scanner.severityName(m.severity)).append(": ").append(m.title).append(". ").append(m.why).append("\n");
         b.append("\n## Apps\n\n| Level | App | Tags | Package | From | Installed | Updated | Flags | Holds |\n|---|---|---|---|---|---|---|---|---|\n");
         for (Scanner.AppReport a : r.apps) {
             List<String> flags = new ArrayList<>(), holds = new ArrayList<>();
-            for (Scanner.Flag f : a.flags) (f.severity == Scanner.INFO ? holds : flags).add(f.text);
+            for (Scanner.Flag f : a.flags) { if (f.severity == Scanner.INFO) holds.add(f.text); else flags.add(f.text + " (why: " + f.why + ")"); }
             b.append("| ").append(Scanner.severityName(a.severity()))
              .append(" | ").append(a.label)
              .append(" | ").append(TextUtils.join(", ", a.tags()))
@@ -69,43 +71,51 @@ public final class Report {
     /** Saves a dated full report. Returns the user-visible path. */
     public static String saveReport(Context ctx, Scanner.Result r) throws IOException {
         String name = "snoopwatch-" + new SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.ROOT).format(new Date()) + ".md";
-        write(ctx, name, markdown(r), false);
+        Uri existing = find(ctx.getContentResolver(), name);
+        Uri target = existing != null ? existing : create(ctx.getContentResolver(), name);
+        try (OutputStream out = ctx.getContentResolver().openOutputStream(target, "wt")) {
+            if (out == null) throw new IOException("could not open " + name);
+            out.write(markdown(r).getBytes(StandardCharsets.UTF_8));
+        }
         return "Download/" + FOLDER + "/" + name;
     }
 
     /** Appends one summary line to history.md, creating it on first use. */
     public static String appendHistory(Context ctx, Scanner.Result r) throws IOException {
-        write(ctx, "history.md", historyLine(r), true);
+        appendFile(ctx, "history.md", "# SnoopWatch scan history\n\nOne line per scan. Full reports are saved next to this file with \"Save report\".\n\n", historyLine(r));
         return "Download/" + FOLDER + "/history.md";
     }
 
-    private static void write(Context ctx, String name, String text, boolean append) throws IOException {
+    /** Appends text to a file in Download/SnoopWatch, writing the header first if the file is new. */
+    public static void appendFile(Context ctx, String name, String headerIfNew, String text) throws IOException {
         ContentResolver cr = ctx.getContentResolver();
         Uri existing = find(cr, name);
         String content = text;
-        if (append && existing != null) {
+        if (existing != null) {
             try (InputStream in = cr.openInputStream(existing)) {
                 ByteArrayOutputStream buf = new ByteArrayOutputStream();
                 byte[] chunk = new byte[8192]; int n;
                 while (in != null && (n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
                 content = buf.toString("UTF-8") + text;
             }
-        } else if (append) {
-            content = "# SnoopWatch scan history\n\nOne line per scan. Full reports are saved next to this file with \"Save report\".\n\n" + text;
+        } else if (headerIfNew != null) {
+            content = headerIfNew + text;
         }
-        Uri target = existing;
-        if (target == null) {
-            ContentValues v = new ContentValues();
-            v.put(MediaStore.Downloads.DISPLAY_NAME, name);
-            v.put(MediaStore.Downloads.MIME_TYPE, "text/markdown");
-            v.put(MediaStore.Downloads.RELATIVE_PATH, RELATIVE);
-            target = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-            if (target == null) throw new IOException("could not create " + name);
-        }
+        Uri target = existing != null ? existing : create(cr, name);
         try (OutputStream out = cr.openOutputStream(target, "wt")) {
             if (out == null) throw new IOException("could not open " + name);
             out.write(content.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    private static Uri create(ContentResolver cr, String name) throws IOException {
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+        v.put(MediaStore.Downloads.MIME_TYPE, "text/markdown");
+        v.put(MediaStore.Downloads.RELATIVE_PATH, RELATIVE);
+        Uri target = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        if (target == null) throw new IOException("could not create " + name);
+        return target;
     }
 
     private static Uri find(ContentResolver cr, String name) {

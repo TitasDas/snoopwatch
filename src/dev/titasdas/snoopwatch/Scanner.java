@@ -4,7 +4,11 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.AppOpsManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
@@ -18,20 +22,25 @@ import android.content.pm.Signature;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Process;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.view.accessibility.AccessibilityManager;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -42,8 +51,16 @@ public final class Scanner {
 
     public static final class Flag {
         public final int severity;
-        public final String text;
-        Flag(int severity, String text) { this.severity = severity; this.text = text; }
+        public final String text, why;
+        Flag(int severity, String text, String why) { this.severity = severity; this.text = text; this.why = why; }
+    }
+
+    /** Something the app cannot verify itself and wants you to look at, with the reason and a place to look. */
+    public static final class ManualCheck {
+        public final int severity;
+        public final String title, why;
+        public final Intent open;
+        ManualCheck(int severity, String title, String why, Intent open) { this.severity = severity; this.title = title; this.why = why; this.open = open; }
     }
 
     public static final class AppReport {
@@ -71,6 +88,7 @@ public final class Scanner {
     public static final class Result {
         public final List<AppReport> apps = new ArrayList<>();
         public final List<Flag> device = new ArrayList<>();
+        public final List<ManualCheck> manual = new ArrayList<>();
         public boolean vpnActive, deviceManaged, firstRun, appOpsReadable = true;
         public int scanned;
         public Set<String> vpnOwners = new HashSet<>();
@@ -84,9 +102,6 @@ public final class Scanner {
             "(?i)(\\bspy|stalk|stealth|keylog|cerberus|hoverwatch|flexispy|xnspy|spyic|spyzie|cocospy|"
           + "truthspy|mobistealth|ikeymonitor|mobile ?tracker|phone ?tracker|parental control|"
           + "^system ?(service|update|sync)s?$|^sync ?services?$|^device ?health$|^update ?service$|^wi-?fi ?service$|^settings$)");
-
-    private static final Set<String> KNOWN_MONITORING_PKGS = new HashSet<>(Arrays.asList(
-            "com.lsdroid.cerberus"));
 
     private static final String[][] DANGEROUS = {
             {"android.permission.RECORD_AUDIO", "Microphone"},
@@ -106,6 +121,7 @@ public final class Scanner {
     private final Context ctx;
     private final PackageManager pm;
     private final SimpleDateFormat day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+    private Map<String, String> ioc = new HashMap<>();
 
     public Scanner(Context ctx) {
         this.ctx = ctx.getApplicationContext();
@@ -114,6 +130,7 @@ public final class Scanner {
 
     public Result scan() {
         Result r = new Result();
+        ioc = loadIoc();
         Set<String> accessibility = enabledAccessibilityPackages();
         Set<String> listeners = enabledNotificationListeners();
         Set<String> admins = activeAdminPackages();
@@ -157,25 +174,29 @@ public final class Scanner {
                 sideloaded = inst == null || !TRUSTED_INSTALLERS.contains(inst);
             } catch (PackageManager.NameNotFoundException ignored) { }
             if (sideloaded && a.vendorSigned) {
-                a.flags.add(new Flag(INFO, "Signed with the same key as a preinstalled app, so installed by the maker's own tools (Good Lock style)"));
+                a.flags.add(new Flag(INFO, "Installed by the phone maker's own tools (Good Lock style module)", "installer is " + a.installer + " but its signing key matches a preinstalled system app"));
             } else if (sideloaded && a.hidden) {
-                a.flags.add(new Flag(HIGH, "Not from an app store AND no icon in the app drawer: the classic spyware pattern"));
+                a.flags.add(new Flag(HIGH, "Not from an app store AND no icon in the app drawer: the classic spyware pattern", "installer is " + a.installer + " (not Play, Galaxy Store, F-Droid or Chrome) and the app has no launcher activity"));
             } else if (sideloaded) {
-                a.flags.add(new Flag(MEDIUM, "Not from an app store (installer: " + a.installer + ")"));
+                a.flags.add(new Flag(MEDIUM, "Not from an app store", "installer recorded by Android is " + a.installer));
             }
 
             if (accessibility.contains(a.pkg))
-                a.flags.add(new Flag(CRITICAL, "Accessibility service ON: can read everything on screen and type for you"));
+                a.flags.add(new Flag(CRITICAL, "Accessibility service ON: can read everything on screen and type for you", "listed in the system's enabled accessibility services"));
             if (admins.contains(a.pkg))
-                a.flags.add(new Flag(HIGH, "Active device administrator: can lock, wipe or resist uninstall"));
+                a.flags.add(new Flag(HIGH, "Active device administrator: can lock, wipe or resist uninstall", "listed in the system's active device admins"));
             if (dpm != null && (dpm.isDeviceOwnerApp(a.pkg) || dpm.isProfileOwnerApp(a.pkg)))
-                a.flags.add(new Flag(CRITICAL, "Device/profile owner: full management control of this phone"));
+                a.flags.add(new Flag(CRITICAL, "Device/profile owner: full management control of this phone", "the device policy manager names it as owner"));
             if (listeners.contains(a.pkg))
-                a.flags.add(new Flag(HIGH, "Notification access ON: reads every notification, including messages"));
-            if (KNOWN_MONITORING_PKGS.contains(a.pkg) || SUSPICIOUS_NAME.matcher(a.label.trim()).find())
-                a.flags.add(new Flag(HIGH, "Name matches known monitoring or disguised software"));
+                a.flags.add(new Flag(HIGH, "Notification access ON: reads every notification, including messages", "listed in the system's enabled notification listeners"));
+            if (ioc.containsKey(a.pkg))
+                a.flags.add(new Flag(CRITICAL, "Known stalkerware: " + ioc.get(a.pkg), "package name is on the Echap stalkerware indicator list"));
+            for (String sig : mySigners) if (ioc.containsKey("cert:" + sig))
+                a.flags.add(new Flag(CRITICAL, "Signed with a known stalkerware certificate: " + ioc.get("cert:" + sig), "signing certificate hash matches the Echap indicator list"));
+            if (SUSPICIOUS_NAME.matcher(a.label.trim()).find())
+                a.flags.add(new Flag(HIGH, "Name matches monitoring software or a system-sounding disguise", "label \"" + a.label + "\" matches the suspicious-name pattern"));
             if (r.vpnOwners.contains(a.pkg))
-                a.flags.add(new Flag(HIGH, "Running the active VPN right now: all network traffic passes through it"));
+                a.flags.add(new Flag(HIGH, "Running the active VPN right now: all network traffic passes through it", "it owns the network with the VPN transport"));
 
             PackageInfo pi = null;
             try {
@@ -201,26 +222,28 @@ public final class Scanner {
                         boolean granted = (pi.requestedPermissionsFlags[i] & PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0;
                         if ("android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION".equals(p)) projection = true;
                         if (!granted) continue;
-                        for (String[] d : DANGEROUS) if (d[0].equals(p)) a.flags.add(new Flag(INFO, d[1]));
+                        for (String[] d : DANGEROUS) if (d[0].equals(p)) a.flags.add(new Flag(INFO, d[1], "permission granted"));
                     }
                 }
                 if (vpn && !r.vpnOwners.contains(a.pkg))
-                    a.flags.add(new Flag(MEDIUM, "Can act as a VPN: would see and route all network traffic while it runs"));
-                if (projection) a.flags.add(new Flag(MEDIUM, "Can record or cast the screen after you accept a system prompt"));
+                    a.flags.add(new Flag(MEDIUM, "Can act as a VPN: would see and route all network traffic while it runs", "declares a VpnService"));
+                if (projection) a.flags.add(new Flag(MEDIUM, "Can record or cast the screen after you accept a system prompt", "declares the media-projection foreground service type"));
                 if (accDeclared && !accessibility.contains(a.pkg))
-                    a.flags.add(new Flag(INFO, "Accessibility service built in (off)"));
+                    a.flags.add(new Flag(INFO, "Accessibility service built in (off)", "declares an AccessibilityService that is not enabled"));
                 if (adminDeclared && !admins.contains(a.pkg))
-                    a.flags.add(new Flag(INFO, "Device admin component built in (inactive)"));
+                    a.flags.add(new Flag(INFO, "Device admin component built in (inactive)", "declares a DeviceAdminReceiver that is not active"));
                 if (listenerDeclared && !listeners.contains(a.pkg))
-                    a.flags.add(new Flag(INFO, "Notification listener built in (off)"));
+                    a.flags.add(new Flag(INFO, "Notification listener built in (off)", "declares a NotificationListenerService that is not enabled"));
             }
 
             if (ops != null) {
                 try {
                     if (ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, ai.uid, a.pkg) == AppOpsManager.MODE_ALLOWED)
-                        a.flags.add(new Flag(MEDIUM, "Usage access: sees which apps you open and when"));
+                        a.flags.add(new Flag(MEDIUM, "Usage access: sees which apps you open and when", "usage-access special permission is allowed"));
                     if (ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, ai.uid, a.pkg) == AppOpsManager.MODE_ALLOWED)
-                        a.flags.add(new Flag(MEDIUM, "Draws over other apps: can fake screens or hide things"));
+                        a.flags.add(new Flag(MEDIUM, "Draws over other apps: can fake screens or hide things", "display-over-other-apps special permission is allowed"));
+                    if (ops.unsafeCheckOpNoThrow("android:request_install_packages", ai.uid, a.pkg) == AppOpsManager.MODE_ALLOWED)
+                        a.flags.add(new Flag(MEDIUM, "Allowed to install other apps", "install-unknown-apps special permission is allowed"));
                 } catch (SecurityException e) {
                     r.appOpsReadable = false;
                 }
@@ -229,17 +252,8 @@ public final class Scanner {
         }
 
         addOtherProfiles(r, trusted);
-
-        if (!accessibility.isEmpty()) {
-            List<String> l = new ArrayList<>(accessibility); Collections.sort(l);
-            r.device.add(new Flag(CRITICAL, "Accessibility services enabled: " + String.join(", ", l)));
-        }
-        if (r.deviceManaged) r.device.add(new Flag(CRITICAL, "This phone has a device owner (fully managed)"));
-        if (r.vpnActive) {
-            String who = r.vpnOwners.isEmpty() ? "owner not visible to this app" : String.join(", ", r.vpnOwners);
-            r.device.add(new Flag(MEDIUM, "A VPN is active (" + who + "). Whoever runs it sees all traffic."));
-        }
-        if (!r.appOpsReadable) r.device.add(new Flag(INFO, "Usage-access and overlay checks were blocked by the system on this build"));
+        deviceChecks(r, accessibility);
+        manualChecks(r);
 
         if (r.firstRun) prefs.edit().putStringSet("pkgs", seen).apply();
 
@@ -249,6 +263,113 @@ public final class Scanner {
             return d != 0 ? d : x.label.compareToIgnoreCase(y.label);
         });
         return r;
+    }
+
+
+    private void deviceChecks(Result r, Set<String> accessibility) {
+        if (!accessibility.isEmpty()) {
+            List<String> l = new ArrayList<>(accessibility); Collections.sort(l);
+            r.device.add(new Flag(CRITICAL, "Accessibility services enabled: " + String.join(", ", l), "system setting enabled_accessibility_services"));
+        }
+        if (r.deviceManaged) r.device.add(new Flag(CRITICAL, "This phone has a device owner (fully managed)", "device policy manager reports a device owner"));
+        if (r.vpnActive) {
+            Set<String> trusted = ctx.getSharedPreferences("baseline", Context.MODE_PRIVATE).getStringSet("trusted", Collections.emptySet());
+            String who = r.vpnOwners.isEmpty() ? "owner not visible to this app" : String.join(", ", r.vpnOwners);
+            boolean expected = !r.vpnOwners.isEmpty() && trusted.containsAll(r.vpnOwners);
+            r.device.add(new Flag(expected ? INFO : MEDIUM, "A VPN is active (" + who + ")" + (expected ? ", run by an app you marked as known" : ". Whoever runs it sees all traffic. Mark the app as known if this is your VPN."),
+                    "a network with the VPN transport exists; Android does not let apps read the always-on VPN setting, so 'known' is used instead"));
+        }
+        if ("1".equals(global("adb_enabled")))
+            r.device.add(new Flag(MEDIUM, "USB debugging is ON", "global setting adb_enabled=1. Anyone with a cable and your unlocked phone can install apps and pull data. Turn it off when the laptop is not in use."));
+        if ("1".equals(secure("install_non_market_apps")))
+            r.device.add(new Flag(INFO, "Legacy unknown-sources setting is on (no effect since Android 8; installs are allowed per app now)", "secure setting install_non_market_apps=1"));
+        // Settings Amnesty's Mobile Verification Toolkit treats as signs of tampering when switched off.
+        String[][] mvt = {
+                {"package_verifier_user_consent", "Google Play Protect is switched off"},
+                {"verifier_verify_adb_installs", "Apps installed over USB are not verified by Play Protect"},
+                {"upload_apk_enable", "Play Protect may not send unknown apps for checking"},
+                {"package_verifier_enable", "App verification is disabled"},
+        };
+        for (String[] k : mvt) {
+            String v = global(k[0]);
+            if (v != null && (v.equals("0") || v.equals("-1")))
+                r.device.add(new Flag(MEDIUM, k[1], "global setting " + k[0] + "=" + v + " (safe value is 1)"));
+        }
+        if (!r.appOpsReadable) r.device.add(new Flag(INFO, "Usage-access and overlay checks were blocked by the system on this build", "AppOps denied the query"));
+    }
+
+    private void manualChecks(Result r) {
+        r.manual.add(new ManualCheck(HIGH, "Accounts signed in on this phone",
+                "Android does not let an app list other apps' accounts, so I cannot see them. A stranger's Google or Samsung account on the phone can sync contacts, photos, location and Find Hub to them. Make sure every account is yours.",
+                new Intent(Settings.ACTION_SYNC_SETTINGS)));
+        if (installedAndEnabled("com.microsoft.appmanager"))
+            r.manual.add(new ManualCheck(MEDIUM, "Link to Windows is present",
+                    "It can mirror notifications, photos, calls and the screen to a PC. I cannot list which PCs are linked. Open it and remove any PC that is not yours.",
+                    pm.getLaunchIntentForPackage("com.microsoft.appmanager")));
+        List<String> bonded = bondedDevices();
+        r.manual.add(new ManualCheck(bonded == null ? MEDIUM : INFO,
+                bonded == null ? "Bluetooth pairings (cannot list right now)" : "Bluetooth pairings: " + bonded.size() + " device(s)",
+                bonded == null ? "Either Bluetooth is off or the permission is missing (turn the guard on to grant it). When available I list the paired devices and alert on new pairings."
+                        : "Paired: " + String.join(", ", bonded) + ". A paired device you do not recognise can receive audio and notifications. Remove any you do not own.",
+                new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        r.manual.add(new ManualCheck(INFO, "Work profile and Secure Folder contents",
+                "I can only read app names inside the work profile, and nothing inside Secure Folder. Open Shelter and Secure Folder and check their app lists yourself.",
+                pm.getLaunchIntentForPackage("net.typeblog.shelter")));
+        r.manual.add(new ManualCheck(MEDIUM, "Devices signed into your Google account",
+                "Someone with your Google password can read mail, photos, location history and locate the phone from another device without touching this phone. Not visible to any app. Review the device list and turn on 2-step verification.",
+                new Intent(Intent.ACTION_VIEW, Uri.parse("https://myaccount.google.com/device-activity"))));
+        r.manual.add(new ManualCheck(MEDIUM, "Devices signed into your Samsung account",
+                "Samsung Find and SmartThings Find can locate and ring this phone from any device on the account. Not visible to any app.",
+                new Intent(Intent.ACTION_VIEW, Uri.parse("https://account.samsung.com/membership/devices"))));
+        Intent pp = new Intent().setClassName("com.google.android.gms", "com.google.android.gms.security.settings.VerifyAppsSettingsActivity");
+        r.manual.add(new ManualCheck(INFO, "Google Play Protect",
+                "Google's own scanner knows malware signatures I do not. Make sure it is on and run a scan.",
+                pp.resolveActivity(pm) != null ? pp : new Intent(Settings.ACTION_SECURITY_SETTINGS)));
+        r.manual.add(new ManualCheck(INFO, "Samsung Auto Blocker",
+                "Blocks sideloading and USB commands at the system level, which closes the two channels most spyware uses to get in. Trade-off: with 'Block commands via USB' on, adb from the laptop stops working. Settings > Security and privacy > Auto Blocker.",
+                new Intent(Settings.ACTION_SECURITY_SETTINGS)));
+        r.manual.add(new ManualCheck(INFO, "Apps that look for specific other apps",
+                "An app can declare a short list of packages it wants to detect (banking apps do this for malware checks) without the 'see all apps' permission. That list is inside each APK and not readable here.",
+                null));
+    }
+
+    private String secure(String key) {
+        try { return Settings.Secure.getString(ctx.getContentResolver(), key); } catch (SecurityException e) { return null; }
+    }
+
+    private String global(String key) {
+        try { return Settings.Global.getString(ctx.getContentResolver(), key); } catch (SecurityException e) { return null; }
+    }
+
+    private boolean installedAndEnabled(String pkg) {
+        try { return pm.getApplicationInfo(pkg, 0).enabled; } catch (Exception e) { return false; }
+    }
+
+    private List<String> bondedDevices() {
+        try {
+            if (ctx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return null;
+            BluetoothManager bm = ctx.getSystemService(BluetoothManager.class);
+            BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
+            if (ad == null || !ad.isEnabled()) return null;
+            List<String> out = new ArrayList<>();
+            for (BluetoothDevice d : ad.getBondedDevices()) out.add(d.getName() == null ? d.getAddress() : d.getName());
+            Collections.sort(out);
+            return out;
+        } catch (Exception e) { return null; }
+    }
+
+    private Map<String, String> loadIoc() {
+        Map<String, String> m = new HashMap<>();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getResources().openRawResource(R.raw.stalkerware)))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("#") || line.trim().isEmpty()) continue;
+                int tab = line.indexOf('\t');
+                if (tab < 0) continue;
+                m.put(line.substring(0, tab).trim(), line.substring(tab + 1).trim());
+            }
+        } catch (Exception ignored) { }
+        return m;
     }
 
     /** Record the current app set as the baseline, so later scans only flag what changed. */
@@ -273,12 +394,13 @@ public final class Scanner {
             PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
             if (pi.signingInfo == null) return out;
             Signature[] sigs = pi.signingInfo.getApkContentsSigners();
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
             for (Signature s : sigs) {
-                byte[] d = md.digest(s.toByteArray());
-                StringBuilder b = new StringBuilder();
-                for (byte x : d) b.append(String.format("%02x", x));
-                out.add(b.toString());
+                for (String algo : new String[]{"SHA-256", "SHA-1"}) {
+                    byte[] d = MessageDigest.getInstance(algo).digest(s.toByteArray());
+                    StringBuilder b = new StringBuilder();
+                    for (byte x : d) b.append(String.format("%02x", x));
+                    out.add(b.toString());
+                }
             }
         } catch (Exception ignored) { }
         return out;
@@ -320,9 +442,11 @@ public final class Scanner {
                 a.profile = "Work profile";
                 a.installer = "n/a";
                 a.trusted = trusted.contains("profile:" + a.pkg);
-                a.flags.add(new Flag(INFO, "Separate profile: permissions cannot be read from here"));
+                a.flags.add(new Flag(INFO, "Separate profile: permissions cannot be read from here", "Android isolates profiles from each other"));
+                if (ioc.containsKey(a.pkg))
+                    a.flags.add(new Flag(CRITICAL, "Known stalkerware: " + ioc.get(a.pkg), "package name is on the Echap stalkerware indicator list"));
                 if (SUSPICIOUS_NAME.matcher(a.label.trim()).find())
-                    a.flags.add(new Flag(HIGH, "Name matches known monitoring or disguised software"));
+                    a.flags.add(new Flag(HIGH, "Name matches monitoring software or a system-sounding disguise", "label \"" + a.label + "\" matches the suspicious-name pattern"));
                 r.apps.add(a);
             }
         }

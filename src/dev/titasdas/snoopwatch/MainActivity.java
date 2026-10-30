@@ -96,11 +96,12 @@ public class MainActivity extends Activity {
             Scanner.Result r;
             try { r = scanner.scan(); }
             catch (Exception e) {
+                android.util.Log.e("SnoopWatch", "scan failed", e);
                 ui.post(() -> { scanning = false; root.removeAllViews(); root.addView(text("Scan failed: " + e, 14, false)); });
                 return;
             }
-            try { Report.appendHistory(this, r); } catch (Exception ignored) { }
-            ui.post(() -> { scanning = false; render(r); });
+            try { Report.appendHistory(this, r); } catch (Exception e) { android.util.Log.e("SnoopWatch", "history write failed", e); }
+            ui.post(() -> { scanning = false; try { render(r); } catch (Exception e) { android.util.Log.e("SnoopWatch", "render failed", e); } });
         });
     }
 
@@ -131,7 +132,27 @@ public class MainActivity extends Activity {
                 + "Every scan adds a line to Download/SnoopWatch/history.md on this phone. Save report writes the full list there too. "
                 + "Tap an app to open its settings. Mark apps you recognise as known so only surprises stand out.", 12, false));
 
-        for (Scanner.Flag f : r.device) root.addView(card(f.severity, Scanner.severityName(f.severity) + "  " + f.text, null, null));
+        for (Scanner.Flag f : r.device) root.addView(card(f.severity, Scanner.severityName(f.severity) + "  " + f.text, "why: " + f.why, null));
+
+        root.addView(text("Checks for you (things no app can verify)", 13, true));
+        root.addView(text("Each one says why I cannot check it and where to look. Tap Open to go there.", 12, false));
+        for (Scanner.ManualCheck m : r.manual) {
+            View c = card(m.severity, m.title, m.why, null);
+            if (m.open != null) {
+                Button b = button("Open", () -> { try { startActivity(m.open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { Toast.makeText(this, "Could not open that page on this phone", Toast.LENGTH_SHORT).show(); } });
+                b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                ((LinearLayout) c).addView(b);
+            }
+            root.addView(c);
+        }
+
+        root.addView(text("Boot guard", 13, true));
+        root.addView(text(Guard.status(this), 12, false));
+        LinearLayout guardRow = new LinearLayout(this);
+        guardRow.setOrientation(LinearLayout.HORIZONTAL);
+        guardRow.addView(button(Guard.enabled(this) ? "Turn guard off" : "Turn guard on", this::toggleGuard));
+        if (Guard.enabled(this)) guardRow.addView(button("Check now", () -> worker.execute(() -> { int n = Guard.check(this, "manual"); ui.post(() -> { Toast.makeText(this, n + " alert(s)", Toast.LENGTH_SHORT).show(); rescan(); }); })));
+        root.addView(guardRow);
 
         root.addView(text("Settings pages worth checking", 13, true));
         LinearLayout row = new LinearLayout(this);
@@ -173,7 +194,8 @@ public class MainActivity extends Activity {
             if (!a.installed.isEmpty()) body.append("   installed ").append(a.installed).append(", updated ").append(a.updated);
             List<String> info = new ArrayList<>();
             for (Scanner.Flag f : a.flags) {
-                if (f.severity == Scanner.INFO) info.add(f.text); else body.append("\n• ").append(f.text);
+                if (f.severity == Scanner.INFO) info.add(f.text);
+                else body.append("\n• ").append(f.text).append("\n    why: ").append(f.why);
             }
             if (!info.isEmpty()) body.append("\nholds: ").append(TextUtils.join(", ", info));
 
@@ -188,6 +210,35 @@ public class MainActivity extends Activity {
         }
         scroller.post(() -> scroller.scrollTo(0, 0));
         if (!autosaveDone && getIntent().getBooleanExtra("autosave", false)) { autosaveDone = true; saveReport(); }
+        if (!autosaveDone && getIntent().getBooleanExtra("guard", false)) { autosaveDone = true; Guard.setEnabled(this, true); }
+    }
+
+    private void toggleGuard() {
+        if (Guard.enabled(this)) { Guard.setEnabled(this, false); rescan(); return; }
+        List<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.POST_NOTIFICATIONS);
+        if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.BLUETOOTH_CONNECT);
+        if (!need.isEmpty()) { requestPermissions(need.toArray(new String[0]), 42); return; }
+        enableGuard();
+    }
+
+    private void enableGuard() {
+        Guard.setEnabled(this, true);
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+            try {
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                Toast.makeText(this, "Allow SnoopWatch to run unrestricted so Samsung does not put the guard to sleep", Toast.LENGTH_LONG).show();
+            } catch (Exception ignored) { }
+        }
+        rescan();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == 42) enableGuard();
     }
 
     private void saveReport() {
