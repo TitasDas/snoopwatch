@@ -44,6 +44,11 @@ public class GuardService extends Service {
                 } else if (a.equals(BluetoothDevice.ACTION_BOND_STATE_CHANGED)) {
                     int state = i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1);
                     if (state == BluetoothDevice.BOND_BONDED) run("bluetooth pairing");
+                } else if (i.getData() != null && "package".equals(i.getData().getScheme())) {
+                    // An update arrives as REMOVED, ADDED, REPLACED; one check on REPLACED is enough.
+                    if (i.getBooleanExtra(Intent.EXTRA_REPLACING, false) && !a.equals(Intent.ACTION_PACKAGE_REPLACED)) return;
+                    String what = a.equals(Intent.ACTION_PACKAGE_REPLACED) ? "app updated" : a.equals(Intent.ACTION_PACKAGE_ADDED) ? "app installed" : "app removed";
+                    run(what, i.getData().getSchemeSpecificPart());
                 } else {
                     run(a.substring(a.lastIndexOf('.') + 1).toLowerCase());
                 }
@@ -87,10 +92,13 @@ public class GuardService extends Service {
         run("guard start");
     }
 
-    private void run(String reason) {
+    private void run(String reason) { run(reason, null); }
+
+    private void run(String reason, String pkg) {
         worker.execute(() -> {
-            int n = Guard.check(this, reason);
-            String text = n == 0 ? "All quiet. Last check: " + reason : n + " alert(s) raised. Last check: " + reason;
+            String what = pkg == null ? reason : reason + ": " + Guard.label(this, pkg);
+            int n = Guard.check(this, reason, pkg);
+            String text = n == 0 ? "All quiet. Last check: " + what : n + " alert(s) raised. Last check: " + what;
             ui.post(() -> {
                 try { getSystemService(android.app.NotificationManager.class).notify(Guard.FGS_ID, Guard.guardNotification(this, text)); } catch (Exception ignored) { }
             });

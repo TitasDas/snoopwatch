@@ -111,7 +111,8 @@ public final class Report {
     private static Uri create(ContentResolver cr, String name) throws IOException {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Downloads.DISPLAY_NAME, name);
-        v.put(MediaStore.Downloads.MIME_TYPE, "text/markdown");
+        // MediaStore appends the extension it expects for the MIME type, so a .tsv saved as markdown becomes "guard.tsv.md"
+        v.put(MediaStore.Downloads.MIME_TYPE, name.endsWith(".tsv") ? "text/tab-separated-values" : "text/markdown");
         v.put(MediaStore.Downloads.RELATIVE_PATH, RELATIVE);
         Uri target = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
         if (target == null) throw new IOException("could not create " + name);

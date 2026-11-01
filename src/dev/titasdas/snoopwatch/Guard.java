@@ -137,7 +137,10 @@ public final class Guard {
      * Scan, diff against the stored snapshot, alert on changes, store the new snapshot.
      * Returns the number of alerts raised. Safe to call from any thread.
      */
-    public static synchronized int check(Context c, String reason) {
+    public static int check(Context c, String reason) { return check(c, reason, null); }
+
+    /** As check(c, reason), for a check caused by one app (pkg) being installed, updated or removed. */
+    public static synchronized int check(Context c, String reason, String pkg) {
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Scanner.Result r;
         try { r = new Scanner(c).scan(); } catch (Exception e) { android.util.Log.e("SnoopWatch", "guard scan failed", e); return 0; }
@@ -148,12 +151,50 @@ public final class Guard {
         if (prevRaw != null) {
             try {
                 JSONObject prev = new JSONObject(prevRaw);
+                // Bluetooth off reports no pairings; keep the last list so turning it back on is not "new".
+                if (!now.has("bt") && prev.has("bt")) now.put("bt", prev.get("bt"));
                 alerts = diff(c, prev, now, r);
             } catch (Exception ignored) { }
         }
         String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
-        p.edit().putString("snapshot", now.toString()).putString("last_check", stamp + " (" + reason + ")").apply();
+        p.edit().putString("snapshot", now.toString()).putString("last_check", stamp + " (" + reason + (pkg == null ? "" : " " + pkg) + ")").apply();
+        if (alerts > 0 || !reason.equals("15 min check")) logCheck(c, reason, pkg, prevRaw, alerts);
         return alerts;
+    }
+
+    /** "Label (pkg)", falling back to the label in the last snapshot for an app that is already gone. */
+    public static String label(Context c, String pkg) {
+        try {
+            PackageManager pm = c.getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)) + " (" + pkg + ")";
+        } catch (Exception ignored) { }
+        try {
+            String raw = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("snapshot", null);
+            JSONObject o = raw == null ? null : new JSONObject(raw).getJSONObject("apps").optJSONObject(pkg);
+            if (o != null) return o.optString("label", pkg) + " (" + pkg + ")";
+        } catch (Exception ignored) { }
+        return pkg;
+    }
+
+    /**
+     * One line per check in Download/SnoopWatch/guard.tsv (time, reason, package, label, version,
+     * alerts), skipping quiet scheduled checks, so app updates and VPN drops leave a record.
+     */
+    private static void logCheck(Context c, String reason, String pkg, String prevRaw, int alerts) {
+        String label = "", version = "";
+        if (pkg != null) {
+            try {
+                PackageManager pm = c.getPackageManager();
+                label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+                version = pm.getPackageInfo(pkg, 0).versionName;
+            } catch (Exception ignored) { }
+            if (label.isEmpty() && prevRaw != null) {
+                try { label = new JSONObject(prevRaw).getJSONObject("apps").getJSONObject(pkg).optString("label", ""); } catch (Exception ignored) { }
+            }
+        }
+        String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + "\t" + reason + "\t"
+                + (pkg == null ? "" : pkg) + "\t" + label.replaceAll("[\\t\\n]", " ") + "\t" + (version == null ? "" : version) + "\t" + alerts + "\n";
+        try { Report.appendFile(c, "guard.tsv", "time\treason\tpackage\tlabel\tversion\talerts\n", line); } catch (Exception ignored) { }
     }
 
     private static JSONObject snapshot(Context c, Scanner.Result r) {
@@ -178,7 +219,8 @@ public final class Guard {
             for (Scanner.Flag f : r.device) dev.put(f.severity + "|" + f.text + " (why: " + f.why + ")");
             s.put("device", dev);
             s.put("vpn", new JSONArray(new ArrayList<>(r.vpnOwners)));
-            s.put("bt", new JSONArray(new ArrayList<>(bondedDevices(c))));
+            Set<String> bt = bondedDevices(c);
+            if (bt != null) s.put("bt", new JSONArray(new ArrayList<>(bt)));
         } catch (Exception ignored) { }
         return s;
     }
@@ -225,21 +267,29 @@ public final class Guard {
             alert(c, Scanner.HIGH, "A VPN run by " + v + " took over all network traffic. If this is your VPN, mark the app as known in SnoopWatch.");
             n++;
         }
-        Set<String> oldBt = toSet(prev.getJSONArray("bt")), newBt = toSet(now.getJSONArray("bt"));
-        for (String b : newBt) if (!oldBt.contains(b)) { alert(c, Scanner.MEDIUM, "New Bluetooth device paired: " + b); n++; }
+        JSONArray pb = prev.optJSONArray("bt"), nb = now.optJSONArray("bt");
+        if (pb != null && nb != null) {
+            // Entries are "name MAC"; compare by MAC so a renamed device is not a new pairing.
+            Set<String> oldMacs = new HashSet<>();
+            for (String b : toSet(pb)) oldMacs.add(b.substring(b.lastIndexOf(' ') + 1));
+            for (String b : toSet(nb)) if (!oldMacs.contains(b.substring(b.lastIndexOf(' ') + 1))) { alert(c, Scanner.MEDIUM, "New Bluetooth device paired: " + b); n++; }
+        }
         return n;
     }
 
+    /** Paired devices as "name MAC", or null when they cannot be read: no permission, or Bluetooth off (which reports none). */
     private static Set<String> bondedDevices(Context c) {
-        Set<String> out = new HashSet<>();
         try {
-            if (c.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return out;
+            if (c.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return null;
             BluetoothManager bm = c.getSystemService(BluetoothManager.class);
             BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
-            if (ad == null) return out;
+            if (ad == null || !ad.isEnabled()) return null;
+            Set<String> out = new HashSet<>();
             for (BluetoothDevice d : ad.getBondedDevices()) out.add((d.getName() == null ? "unnamed" : d.getName()) + " " + d.getAddress());
-        } catch (Exception ignored) { }
-        return out;
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static Set<String> toSet(JSONArray a) throws Exception {

@@ -40,6 +40,12 @@ Download/SnoopWatch/alerts.md stating the evidence. A scheduled job repeats the 
 every 15 minutes in case the service is killed. Allow the app to run unrestricted in
 battery settings so One UI does not put it to sleep.
 
+The guard's own notification stays up and names the last thing that made it look, for
+example "All quiet. Last check: app updated: X (com.twitter.android)". From 0.7.0 every
+check except the quiet 15-minute ones also adds a line to Download/SnoopWatch/guard.tsv
+(time, reason, package, label, version, alerts), so app updates and VPN drops leave a
+record even when nothing was wrong.
+
 ## Evidence and "checks for you"
 
 Every flag carries a "why" with the exact evidence (which system list, setting or
