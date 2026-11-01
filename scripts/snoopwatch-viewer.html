@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SnoopWatch log</title>
+<style>
+:root{
+  --page:#f9f9f7;--surface:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--ink3:#8a8984;--line:#e6e5e0;--grid:#eeede8;
+  --c-upd:#2a78d6;--c-inst:#1baf7a;--c-rem:#6250d6;--c-ctx:#8a8984;
+  --s-warn:#fab219;--s-serious:#ec835a;--s-crit:#d03b3b;--s-good:#0ca30c;--warn-ink:#7a5200;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --page:#0d0d0d;--surface:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--ink3:#8a8984;--line:#2e2e2c;--grid:#252523;
+  --c-upd:#3987e5;--c-inst:#199e70;--c-rem:#9085e9;--c-ctx:#8a8984;--warn-ink:#fab219;color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --page:#0d0d0d;--surface:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--ink3:#8a8984;--line:#2e2e2c;--grid:#252523;
+  --c-upd:#3987e5;--c-inst:#199e70;--c-rem:#9085e9;--c-ctx:#8a8984;--warn-ink:#fab219;color-scheme:dark;}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding:16px;padding-block:12px 40px}
+h1{font-size:18px;margin:0;font-weight:600}
+h2{font-size:13px;margin:0 0 8px;font-weight:600;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
+h3{font-size:13px;margin:16px 0 6px;font-weight:600}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:12px}
+.muted{color:var(--ink3)} .small{font-size:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.card>.row:first-child{margin-bottom:8px} .card>.row:first-child h2{margin:0}
+.row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+select,input[type=text],button,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+textarea{width:100%;margin:8px 0}
+button{cursor:pointer} button:hover{border-color:var(--ink3)}
+button.primary{background:var(--c-upd);color:#fff;border-color:transparent}
+#drop{border:1.5px dashed var(--line);border-radius:10px;padding:24px 14px;color:var(--ink2);text-align:center}
+#drop.over{border-color:var(--c-upd);color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tile .n{font-size:24px;font-weight:600;line-height:1.1} .tile .l{color:var(--ink2);font-size:12px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12px;color:var(--ink2);margin-bottom:6px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;border-radius:50%;display:inline-block;box-shadow:0 0 0 1px var(--line)}
+.sw.ring{background:var(--surface)!important;border:2px solid var(--c-rem);box-shadow:none}
+svg{display:block;max-width:none} .scroll{overflow-x:auto}
+text{fill:var(--ink2);font-size:11px} text.lane{fill:var(--ink);font-size:12px} text.count{fill:var(--ink2);font-size:10px}
+.grid line{stroke:var(--grid);stroke-width:1} line.lanesep{stroke:var(--line)}
+.dot{stroke:var(--surface);stroke-width:2} .hit{fill:transparent;cursor:pointer}
+#tip{position:fixed;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;max-width:380px;box-shadow:0 6px 24px rgba(0,0,0,.15);z-index:50;display:none;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink2);font-weight:600;white-space:nowrap}
+tr.click{cursor:pointer} tr.click:hover td{background:var(--grid)}
+.nowrap{white-space:nowrap} .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+td .mono{overflow-wrap:anywhere} td.flags{min-width:240px;font-size:12px}
+.badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--line);color:var(--ink2);white-space:nowrap}
+.badge.crit{border-color:var(--s-crit);color:var(--s-crit)} .badge.ser{border-color:var(--s-serious);color:var(--s-serious)} .badge.warn{border-color:var(--s-warn);color:var(--warn-ink)}
+.badge.verdict{border-color:var(--c-upd);color:var(--c-upd)} .badge.pending{background:var(--s-warn);border-color:transparent;color:#000}
+.empty{color:var(--ink3);font-size:13px;padding:6px 0}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,100%);background:var(--surface);border-left:1px solid var(--line);box-shadow:-8px 0 30px rgba(0,0,0,.12);padding:16px;padding-top:calc(16px + env(safe-area-inset-top,0px));overflow-y:auto;z-index:40}
+#drawer ul{margin:0;padding-left:18px} #drawer li{margin:4px 0}
+#drawer .close{float:right}
+.markbox{border-top:1px solid var(--line);margin-top:16px;padding-top:4px}
+a{color:var(--c-upd)}
+</style>
+</head>
+<body>
+<header>
+  <h1>SnoopWatch log</h1>
+  <span id="sub" class="muted small"></span>
+  <div class="row">
+    <label class="small">Source <select id="src"></select></label>
+    <label class="small">Range <select id="range"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="0">everything</option></select></label>
+    <span id="pending" class="badge pending" hidden></span>
+    <button id="exportAnn" class="small">export annotations</button>
+    <button id="clearAnn" class="small" hidden>clear local annotations</button>
+  </div>
+</header>
+<div id="drop" hidden>Drop a <span class="mono">snoopwatch-db export json</span> file here, or open the copy that <span class="mono">snoopwatch-db export vault</span> writes.</div>
+<main id="main" hidden>
+  <div class="tiles" id="tiles"></div>
+  <section class="card"><h2>Timeline</h2><div class="legend" id="legend"></div><div class="scroll" id="tlwrap"><svg id="tl" role="img" aria-label="Timeline of alerts, app changes, guard checks and scans"></svg></div></section>
+  <section class="card"><div class="row"><h2 id="alertsTitle">Alerts</h2><label class="small"><input type="checkbox" id="openOnly" checked> open only (no verdict yet)</label></div><div class="scroll"><table id="alerts"></table></div></section>
+  <section class="card"><div class="row"><h2>App installs, updates and removals</h2><label class="small"><input type="checkbox" id="sys"> include system apps</label></div><div class="scroll"><table id="updates"></table></div></section>
+  <section class="card"><div class="row"><h2>Apps</h2><input type="text" id="q" placeholder="search name or package"></div><div class="scroll"><table id="apps"></table></div></section>
+  <section class="card"><h2>Bluetooth devices</h2><div class="scroll"><table id="bt"></table></div></section>
+  <section class="card"><h2>Guard checks</h2><div class="scroll"><table id="checks"></table></div></section>
+</main>
+<aside id="drawer" hidden><button class="close small" id="closeDrawer">close</button><div id="drawerBody"></div></aside>
+<div id="tip"></div>
+<script id="snoopwatch-data" type="application/json">__SNOOPWATCH_DATA__</script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const fmt=ts=>{if(!ts)return '-';const d=new Date(ts*1000);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;};
+const VERDICTS={app:['mine','known','watch','suspicious'],alert:['ok','explained','act'],bt:['mine','known','unknown']};
+const LEVEL={CRITICAL:{rank:3,cls:'crit',color:'var(--s-crit)'},HIGH:{rank:2,cls:'ser',color:'var(--s-serious)'},CHECK:{rank:1,cls:'warn',color:'var(--s-warn)'},INFO:{rank:0,cls:'',color:'var(--c-ctx)'}};
+const lv=l=>LEVEL[l]||LEVEL.INFO;
+const badge=l=>`<span class="badge ${lv(l).cls}">${esc(l)}</span>`;
+const INSTALLERS={'com.android.vending':'Play Store','com.sec.android.app.samsungapps':'Galaxy Store','org.fdroid.fdroid':'F-Droid','com.google.android.packageinstaller':'sideloaded (package installer)',
+  'com.android.packageinstaller':'sideloaded (package installer)','com.android.chrome':'Chrome (web app)','com.samsung.android.app.updatecenter':'Samsung update','com.android.shell':'adb'};
+const inst=i=>`<span title="${esc(i||'no installer recorded: adb or preinstalled')}">${esc(i?(INSTALLERS[i]||i):'unknown')}</span>`;
+let D=null,T0=0,HITS=[],GROUPS=[];
+const st={src:'',range:30,open:true,sys:false,q:''};
+let ann={marks:{}};
+try{ann=JSON.parse(localStorage.getItem('snoopwatch-ann'))||ann;}catch(e){}
+const saveAnn=()=>{try{localStorage.setItem('snoopwatch-ann',JSON.stringify(ann));}catch(e){}};
+const markOf=k=>ann.marks[k]||D.marks[k]||null;
+const verdictOf=k=>(markOf(k)||{}).verdict||'';
+const vbadge=k=>{const v=verdictOf(k);return v?`<span class="badge verdict">${esc(v)}</span>`:'<span class="muted small">-</span>';};
+const label=p=>D.labels[p]||p;
+const srcName=id=>(D.sources.find(s=>s.id===id)||{}).name||'?';
+const ok=id=>!st.src||String(id)===st.src;
+const isOpen=a=>a.level!=='INFO'&&!verdictOf('alert:'+a.key);
+const showEv=e=>ok(e.src)&&(st.sys||!e.system);
+
+function boot(data){
+  D=data; D.marks=D.marks||{}; D.labels=D.labels||{};
+  D.ev=D.events.map(e=>({src:e[0],ts:e[1],pkg:e[2],kind:e[3],version:e[4],prev:e[5],installer:e[6],system:e[7],exact:e[8]}));
+  D.pk=D.packages.map(p=>({src:p[0],pkg:p[1],version:p[2],installer:p[3],first:p[4],updated:p[5],system:p[6],users:p[7]}));
+  $('#src').innerHTML='<option value="">all sources</option>'+D.sources.map(s=>`<option value="${s.id}">${esc(s.name)}${s.model?' · '+esc(s.model):''}</option>`).join('');
+  $('#sub').textContent=`${D.label?D.label+' · ':''}exported ${fmt(D.exported_at)}`;
+  $('#main').hidden=false; $('#drop').hidden=true; render();
+}
+
+function render(){
+  const all=[...D.alerts.map(a=>a.ts),...D.ev.filter(showEv).map(e=>e.ts),...D.scans.map(s=>s.ts),...D.checks.map(c=>c.ts)];
+  T0=st.range?D.exported_at-st.range*86400:Math.min(D.exported_at-86400,...all);
+  renderTiles(); renderTimeline(); renderAlerts(); renderUpdates(); renderApps(); renderBt(); renderChecks(); renderPending();
+}
+
+function renderTiles(){
+  const ev=D.ev.filter(e=>showEv(e)&&e.ts>=T0), rng=st.range?`last ${st.range} days`:'all time';
+  const bt=D.bt.filter(b=>ok(b.source_id));
+  const tiles=[
+    [D.alerts.filter(a=>ok(a.source_id)&&isOpen(a)).length,'open alerts (all time)'],
+    [ev.filter(e=>e.kind==='updated').length,`app updates, ${rng}`],
+    [ev.filter(e=>e.kind==='installed').length,`installs, ${rng}`],
+    [ev.filter(e=>e.kind==='removed').length,`removals, ${rng}`],
+    [D.checks.filter(c=>ok(c.source_id)&&c.ts>=T0).length,`guard checks, ${rng}`],
+    [bt.length,`Bluetooth devices, ${bt.filter(b=>!verdictOf('bt:'+b.mac)).length} unmarked`]];
+  $('#tiles').innerHTML=tiles.map(([n,l])=>`<div class="tile"><div class="n">${n}</div><div class="l">${esc(l)}</div></div>`).join('');
+}
+
+const LANES=['Alerts','Installs, removals','Updates','Guard checks','Scans'];
+function renderTimeline(){
+  const wrap=$('#tlwrap'), W=Math.max(640,wrap.clientWidth), L=132, R=18, top=10, lh=36, H=top+LANES.length*lh+26;
+  const t0=T0, t1=D.exported_at, x=t=>L+(t-t0)/((t1-t0)||1)*(W-L-R);
+  const items=[];
+  D.alerts.filter(a=>ok(a.source_id)&&a.ts>=t0).forEach(a=>items.push({lane:0,ts:a.ts,fill:lv(a.level).color,dim:!isOpen(a),key:'alert:'+a.key,tip:`${fmt(a.ts)} ${srcName(a.source_id)} ${a.level}${verdictOf('alert:'+a.key)?' ['+verdictOf('alert:'+a.key)+']':''}\n${a.text}`}));
+  D.ev.filter(e=>showEv(e)&&e.ts>=t0).forEach(e=>items.push({lane:e.kind==='updated'?2:1,ts:e.ts,fill:e.kind==='updated'?'var(--c-upd)':e.kind==='installed'?'var(--c-inst)':null,ring:e.kind==='removed',key:'app:'+e.pkg,
+    tip:`${fmt(e.ts)} ${srcName(e.src)} ${e.kind}${e.exact?'':' (noticed at pull)'}\n${label(e.pkg)} (${e.pkg}) ${e.version||''}${e.prev?' (was '+e.prev+')':''}`}));
+  D.checks.filter(c=>ok(c.source_id)&&c.ts>=t0).forEach(c=>items.push({lane:3,ts:c.ts,fill:c.alerts?'var(--s-serious)':'var(--c-ctx)',key:c.pkg?'app:'+c.pkg:null,tip:`${fmt(c.ts)} ${srcName(c.source_id)} guard check: ${c.reason}${c.pkg?'\n'+(c.label||label(c.pkg))+' ('+c.pkg+') '+(c.version||''):''}${c.alerts?'\n'+c.alerts+' alert(s)':''}`}));
+  D.scans.filter(s=>ok(s.source_id)&&s.ts>=t0).forEach(s=>items.push({lane:4,ts:s.ts,fill:'var(--ink3)',key:null,tip:`${fmt(s.ts)} ${srcName(s.source_id)} scan: ${s.apps} apps, ${s.critical} critical, ${s.high} high, ${s.checks} check${s.vpn?', VPN on':''}`}));
+  // marks closer than 7px share one dot with a count, so a burst (10 pairings in one minute) stays readable
+  const buckets=new Map();
+  items.forEach(it=>{const k=it.lane+':'+Math.round(x(it.ts)/7);(buckets.get(k)||buckets.set(k,[]).get(k)).push(it);});
+  // day ticks, thinned so labels stay >= 64px apart
+  const pxDay=(W-L-R)/((t1-t0)/86400), step=[1,2,7,14,30,61,91,182,365].find(s=>s*pxDay>=64)||365, ticks=[];
+  const d=new Date(t0*1000); d.setHours(0,0,0,0); if(d/1000<t0) d.setDate(d.getDate()+1);
+  for(;d/1000<=t1;d.setDate(d.getDate()+step)) ticks.push(d/1000);
+  const tf=t=>new Date(t*1000).toLocaleDateString(undefined,step>=30?{month:'short',year:'numeric'}:{month:'short',day:'numeric'});
+  let s=`<g class="grid">${ticks.map(t=>`<line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${H-22}"/>`).join('')}</g>`;
+  s+=ticks.map(t=>`<text x="${x(t)}" y="${H-8}" text-anchor="middle">${esc(tf(t))}</text>`).join('');
+  LANES.forEach((n,i)=>{const y=top+i*lh+lh/2;s+=`<text class="lane" x="0" y="${y+4}">${esc(n)}</text>`;if(i)s+=`<line class="lanesep" x1="${L}" x2="${W-R}" y1="${top+i*lh}" y2="${top+i*lh}"/>`;});
+  HITS=[]; GROUPS=[];
+  for(const grp of buckets.values()){
+    grp.sort((a,b)=>(b.dim?0:1)-(a.dim?0:1)); const it=grp[0], cx=x(it.ts), cy=top+it.lane*lh+lh/2;
+    s+=it.ring?`<circle cx="${cx}" cy="${cy}" r="5" fill="var(--surface)" stroke="var(--c-rem)" stroke-width="2"/>`
+             :`<circle class="dot" cx="${cx}" cy="${cy}" r="${it.lane>=3?4.5:5.5}" fill="${it.fill}" ${it.dim?'fill-opacity=".4"':''}/>`;
+    if(grp.length>1) s+=`<text class="count" x="${cx+8}" y="${cy-6}">${grp.length}</text>`;
+    const tip=grp.length===1?it.tip:grp.slice(0,8).map(g=>g.tip.split('\n').join(' · ')).join('\n')+(grp.length>8?`\nand ${grp.length-8} more`:'');
+    let key=it.key; if(grp.length>1){GROUPS.push(grp);key='group:'+(GROUPS.length-1);}
+    HITS.push({tip,key}); s+=`<circle class="hit" cx="${cx}" cy="${cy}" r="10" data-i="${HITS.length-1}"/>`;
+  }
+  const svg=$('#tl'); svg.setAttribute('width',W); svg.setAttribute('height',H); svg.setAttribute('viewBox',`0 0 ${W} ${H}`); svg.innerHTML=s;
+  wrap.scrollLeft=wrap.scrollWidth;  // on a narrow screen, open at the newest events
+  $('#legend').innerHTML=[['var(--s-crit)','critical alert'],['var(--s-serious)','high alert'],['var(--s-warn)','check alert'],['var(--c-ctx)','info'],['var(--c-inst)','install'],[null,'removal'],['var(--c-upd)','update']]
+    .map(([c,l])=>`<span><i class="sw${c?'':' ring'}" style="background:${c||''}"></i>${l}</span>`).join('')+'<span class="muted">faded alert = has a verdict; a number = several events at once</span>';
+}
+
+function table(el,head,rows,empty){
+  el.innerHTML=rows.length?`<thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`:`<tbody><tr><td class="empty">${empty}</td></tr></tbody>`;
+}
+// wide: index of the cell that holds long flag text, so it gets a sensible minimum width
+const row=(key,cells,wide)=>`<tr class="click" data-open="${esc(key)}">${cells.map((c,i)=>`<td${wide&&i===cells.length-2?' class="flags"':''}>${c}</td>`).join('')}</tr>`;
+
+function renderAlerts(){
+  const al=D.alerts.filter(a=>ok(a.source_id)&&(!st.open||isOpen(a))).sort((a,b)=>b.ts-a.ts);
+  $('#alertsTitle').textContent=`Alerts (${al.length}${st.open?' open':''})`;
+  table($('#alerts'),['When','Source','Level','Alert','Verdict'],al.map(a=>row('alert:'+a.key,[`<span class="nowrap">${fmt(a.ts)}</span>`,esc(srcName(a.source_id)),badge(a.level),esc(a.text),vbadge('alert:'+a.key)])),
+    st.open?'No open alerts. Untick "open only" to see the ones with a verdict.':'No alerts.');
+}
+
+function renderUpdates(){
+  const ev=D.ev.filter(e=>showEv(e)&&e.ts>=T0).sort((a,b)=>b.ts-a.ts).slice(0,400);
+  table($('#updates'),['When','Source','Event','App','Version','Installer'],ev.map(e=>row('app:'+e.pkg,[`<span class="nowrap">${fmt(e.ts)}</span>${e.exact?'':' <span class="muted small">(noticed at pull)</span>'}`,esc(srcName(e.src)),esc(e.kind),
+    `${esc(label(e.pkg))}<div class="mono muted">${esc(e.pkg)}</div>`,esc(e.version||'')+(e.prev?` <span class="muted">(was ${esc(e.prev)})</span>`:''),inst(e.installer)])),'Nothing in this range.');
+}
+
+function latestReport(src){return D.reports.filter(r=>r.source_id===src).sort((a,b)=>b.ts-a.ts)[0];}
+function renderApps(){
+  const rows=[];
+  for(const s of D.sources.filter(s=>ok(s.id))){
+    const rep=latestReport(s.id), flags={};
+    (rep?rep.apps:[]).filter(a=>!a.profile).forEach(a=>flags[a.pkg]=a);
+    let pk=D.pk.filter(p=>p.src===s.id&&!p.system&&p.users);
+    if(!pk.length&&rep) pk=rep.apps.filter(a=>!a.profile).map(a=>({src:s.id,pkg:a.pkg,installer:a.installer}));
+    pk.forEach(p=>rows.push({...p,rep:flags[p.pkg]}));
+  }
+  const q=st.q.toLowerCase();
+  const list=rows.filter(r=>!q||label(r.pkg).toLowerCase().includes(q)||r.pkg.includes(q))
+    .sort((a,b)=>lv(b.rep&&b.rep.level).rank-lv(a.rep&&a.rep.level).rank||label(a.pkg).localeCompare(label(b.pkg)));
+  table($('#apps'),['App','Source','Installer','Version','Installed','Updated','Last report','Verdict'],list.map(r=>row('app:'+r.pkg,[
+    `${esc(label(r.pkg))}<div class="mono muted">${esc(r.pkg)}</div>`,esc(srcName(r.src)),inst(r.installer),esc(r.version||''),
+    `<span class="nowrap">${fmt(r.first).slice(0,10)}</span>`,`<span class="nowrap">${fmt(r.updated).slice(0,10)}</span>`,
+    r.rep?`${badge(r.rep.level)} ${esc(r.rep.flags||'')}`:'<span class="muted">not in a saved report</span>',vbadge('app:'+r.pkg)],'flags')),'No apps match.');
+}
+
+function renderBt(){
+  const bt=D.bt.filter(b=>ok(b.source_id));
+  table($('#bt'),['Device','MAC','First reported','Source','Verdict'],bt.map(b=>row('bt:'+b.mac,[esc(b.name),`<span class="mono">${esc(b.mac)}</span>`,fmt(b.first),esc(b.src),vbadge('bt:'+b.mac)])),'No pairings reported yet.');
+}
+
+function renderChecks(){
+  const ck=D.checks.filter(c=>ok(c.source_id)&&c.ts>=T0).sort((a,b)=>b.ts-a.ts).slice(0,300);
+  table($('#checks'),['When','Source','Reason','App','Version','Alerts'],ck.map(c=>row(c.pkg?'app:'+c.pkg:'',[`<span class="nowrap">${fmt(c.ts)}</span>`,esc(srcName(c.source_id)),esc(c.reason),
+    c.pkg?`${esc(c.label||label(c.pkg))}<div class="mono muted">${esc(c.pkg)}</div>`:'',esc(c.version||''),c.alerts||''])),
+    D.checks.length?'No guard checks in this range.':'No guard.tsv yet. SnoopWatch 0.7.0 writes one line per event-driven check; install it and pull again.');
+}
+
+function renderPending(){
+  const n=Object.keys(ann.marks).length; $('#pending').hidden=!n; $('#clearAnn').hidden=!n;
+  $('#pending').textContent=`${n} pending`; $('#pending').title='Verdicts and notes saved in this browser, not yet applied to the database';
+}
+
+// ---------------- drawer ----------------
+const section=(t,rows)=>rows.length?`<h3>${t}</h3><ul>${rows.map(r=>`<li>${r}</li>`).join('')}</ul>`:'';
+function appHtml(pkg){
+  const pk=D.pk.filter(p=>p.pkg===pkg), evs=D.ev.filter(e=>e.pkg===pkg).sort((a,b)=>b.ts-a.ts);
+  const reps=D.sources.map(s=>latestReport(s.id)).filter(Boolean).map(r=>({r,apps:r.apps.filter(a=>a.pkg===pkg)})).filter(x=>x.apps.length);
+  return `<h2>${esc(label(pkg))}</h2><div class="mono muted">${esc(pkg)}</div>`
+    +section('Installed',pk.map(p=>`${esc(srcName(p.src))}: ${esc(p.version||'?')} via ${inst(p.installer)} <span class="mono muted">${esc(p.installer||'')}</span>, installed ${fmt(p.first)}, updated ${fmt(p.updated)}, for users ${esc(p.users||'none')}${p.users&&p.users.includes(',')?' (more than one profile)':''}${p.system?', system app':''}`))
+    +section('Latest saved report',reps.flatMap(x=>x.apps.map(a=>`${badge(a.level)} ${esc(srcName(x.r.source_id))}${a.profile?' work profile':''}, ${fmt(x.r.ts)}<br>${esc(a.flags||'no flags')}${a.holds?`<br><span class="muted">holds: ${esc(a.holds)}</span>`:''}`)))
+    +section('Alerts',D.alerts.filter(a=>a.pkg===pkg).map(a=>`<a href="#" data-open="alert:${a.key}">${fmt(a.ts)}</a> ${badge(a.level)} ${esc(a.text)}`))
+    +section('Installs, updates, removals',evs.map(e=>`${fmt(e.ts)} ${esc(srcName(e.src))} ${esc(e.kind)} ${esc(e.version||'')}${e.prev?` (was ${esc(e.prev)})`:''}${e.exact?'':' <span class="muted">(noticed at pull)</span>'}`))
+    +section('Guard checks',D.checks.filter(c=>c.pkg===pkg).map(c=>`${fmt(c.ts)} ${esc(c.reason)} ${esc(c.version||'')}`));
+}
+function alertHtml(key){
+  const a=D.alerts.find(a=>a.key===key); if(!a) return `<p>No alert ${esc(key)}.</p>`;
+  return `<h2>Alert</h2><p>${badge(a.level)} ${fmt(a.ts)} on ${esc(srcName(a.source_id))}</p><p>${esc(a.text)}</p>`
+    +(a.pkg?`<p>App: <a href="#" data-open="app:${esc(a.pkg)}">${esc(label(a.pkg))}</a> <span class="mono muted">${esc(a.pkg)}</span></p>`:'')
+    +(a.mac?`<p>Device: <a href="#" data-open="bt:${esc(a.mac)}">${esc(a.label)} ${esc(a.mac)}</a></p>`:'');
+}
+function btHtml(mac){
+  const b=D.bt.filter(b=>b.mac===mac);
+  return `<h2>${esc(b[0]?b[0].name:'Bluetooth device')}</h2><div class="mono muted">${esc(mac)}</div>`
+    +section('Reported',b.map(x=>`${fmt(x.first)} on ${esc(x.src)}`))
+    +section('Alerts',D.alerts.filter(a=>a.mac===mac).map(a=>`<a href="#" data-open="alert:${a.key}">${fmt(a.ts)}</a> ${esc(a.text)}`));
+}
+function groupHtml(i){
+  const g=GROUPS[+i]||[];
+  return `<h2>${g.length} events</h2>`+section('Open one',g.map(it=>it.key?`<a href="#" data-open="${esc(it.key)}">${esc(it.tip.split('\n').join(' · '))}</a>`:esc(it.tip.split('\n').join(' · '))));
+}
+function markForm(key,kind){
+  const m=markOf(key)||{}, cur=m.verdict||'';
+  return `<div class="markbox"><h3>Verdict</h3><div class="row">${['',...VERDICTS[kind]].map(v=>`<label class="small"><input type="radio" name="verdict" value="${v}" ${cur===v?'checked':''}> ${v||'none'}</label>`).join('')}</div>
+    <textarea id="note" rows="3" placeholder="note">${esc(m.note||'')}</textarea>
+    <div class="row"><button class="primary" id="saveMark" data-key="${esc(key)}">save in this browser</button><span class="muted small">${ann.marks[key]?'pending: export annotations to apply':D.marks[key]?'from the database':''}</span></div>
+    <div class="mono muted" style="margin-top:8px">${esc(key)}</div></div>`;
+}
+function openDrawer(key){
+  if(!key) return;
+  const i=key.indexOf(':'), kind=key.slice(0,i), id=key.slice(i+1);
+  let h=kind==='app'?appHtml(id):kind==='alert'?alertHtml(id):kind==='bt'?btHtml(id):kind==='group'?groupHtml(id):'';
+  if(VERDICTS[kind]) h+=markForm(key,kind);
+  $('#drawerBody').innerHTML=h; $('#drawer').hidden=false; $('#drawer').scrollTop=0;
+}
+
+// ---------------- wiring ----------------
+document.addEventListener('click',e=>{
+  const save=e.target.closest('#saveMark');
+  if(save){const key=save.dataset.key, v=(document.querySelector('input[name=verdict]:checked')||{}).value||null;
+    ann.marks[key]={verdict:v,note:$('#note').value}; saveAnn(); render(); openDrawer(key); return;}
+  const hit=e.target.closest('.hit'); if(hit){openDrawer(HITS[+hit.dataset.i].key); return;}
+  const o=e.target.closest('[data-open]'); if(o){e.preventDefault(); openDrawer(o.dataset.open);}
+});
+$('#closeDrawer').onclick=()=>$('#drawer').hidden=true;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#drawer').hidden=true;});
+const tip=$('#tip');
+$('#tl').addEventListener('mousemove',e=>{const h=e.target.closest('.hit');if(!h){tip.style.display='none';return;}
+  tip.textContent=HITS[+h.dataset.i].tip; tip.style.display='block';
+  const r=tip.getBoundingClientRect(); tip.style.left=Math.min(e.clientX+14,innerWidth-r.width-8)+'px'; tip.style.top=Math.min(e.clientY+14,innerHeight-r.height-8)+'px';});
+$('#tl').addEventListener('mouseleave',()=>tip.style.display='none');
+$('#src').onchange=e=>{st.src=e.target.value;render();};
+$('#range').onchange=e=>{st.range=+e.target.value;render();};
+$('#openOnly').onchange=e=>{st.open=e.target.checked;renderAlerts();};
+$('#sys').onchange=e=>{st.sys=e.target.checked;render();};
+$('#q').oninput=e=>{st.q=e.target.value;renderApps();};
+let rt; addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>D&&renderTimeline(),150);});
+$('#clearAnn').onclick=()=>{if(!$('#clearAnn').dataset.armed){$('#clearAnn').dataset.armed=1;$('#clearAnn').textContent='click again to clear';return;}
+  delete $('#clearAnn').dataset.armed; $('#clearAnn').textContent='clear local annotations'; ann={marks:{}}; saveAnn(); render();};
+$('#exportAnn').onclick=()=>{
+  const j=JSON.stringify(ann,null,1), name=`snoopwatch-annotations-${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.json`;
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([j],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();a.remove();}catch(e){}
+  navigator.clipboard?.writeText(j).catch(()=>{});
+  alert(`Saved ${name} (and copied to clipboard).\nApply with:\n  snoopwatch-db apply ~/Downloads/${name}\nthen re-export the viewer and clear local annotations.`);
+};
+const drop=$('#drop');
+['dragover','dragenter'].forEach(t=>document.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over');}));
+document.addEventListener('dragleave',()=>drop.classList.remove('over'));
+document.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');const f=e.dataTransfer.files[0];if(f)f.text().then(t=>boot(JSON.parse(t))).catch(err=>alert('Not a snoopwatch export: '+err.message));});
+
+const raw=$('#snoopwatch-data').textContent.trim();
+if(raw.startsWith('{')){ boot(JSON.parse(raw)); if(location.hash.startsWith('#open=')) openDrawer(decodeURIComponent(location.hash.slice(6))); }
+else drop.hidden=false;
+</script>
+</body>
+</html>

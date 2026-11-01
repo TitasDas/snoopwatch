@@ -71,6 +71,33 @@ Two ways, depending on what you want:
   Finder search bar. This is a launcher setting no app can toggle without root, so set it
   there. On a phone whose home launcher is not the Samsung one, use the universal method.
 
+## Logs and the database
+
+`scripts/snoopwatchdb.py` (on PATH as `snoopwatch-db`) keeps every SnoopWatch log from
+every phone in SQLite at `~/.local/share/snoopwatch/snoopwatch.db`, the same way
+`lanwatch-db` does for LAN logs.
+
+    snoopwatch-db pull s24          # copies Download/SnoopWatch over adb, snapshots packages, ingests
+    snoopwatch-db export vault      # "Phone security/SnoopWatch log": a note plus the viewer page
+
+A pull also records the version, installer, install time and update time of every
+package, so `snoopwatch-db updates` can say which app was updated when, even for updates
+the guard never logged. Ingest is idempotent and the raw files stay under `raw/`, so
+pulling twice is safe and the database can be rebuilt.
+
+On top of the logs sits a layer you grow: a verdict and a note per app (`mine`, `known`,
+`watch`, `suspicious`), per alert (`ok`, `explained`, `act`) and per Bluetooth device
+(`mine`, `known`, `unknown`).
+
+    snoopwatch-db alerts --open
+    snoopwatch-db mark app:com.truecaller known "overlay is for caller ID"
+    snoopwatch-db app com.truecaller
+
+The viewer can set verdicts too. They stay in the browser until you click "export
+annotations", then `snoopwatch-db apply ~/Downloads/snoopwatch-annotations-<stamp>.json`
+and export again. Run `snoopwatch-db -h` for the rest. Never publish the database or an
+export: it lists every app on the phone and every paired device.
+
 ## Build and install
 
     ./build.sh
