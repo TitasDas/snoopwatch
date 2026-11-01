@@ -84,7 +84,7 @@ def add_event(c, sid, ts, pkg, kind, version=None, prev=None, installer=None, sy
 
 # ---------------- parsers (one per file the phone writes) ----------------
 ALERT = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d) (CRITICAL|HIGH|CHECK|info|ok): (.*)$")
-SCAN = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d): (\d+) apps, (\d+) critical, (\d+) high, (\d+) check(, VPN active)?")
+SCAN = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d): (\d+) apps, (\d+) critical, (\d+) high, (\d+) check")
 MAC = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
 WORK = re.compile(r" \(Work profile\)$")
 
@@ -133,7 +133,7 @@ def ingest_history(c, sid, source, name, text):
     n = 0
     for line in text.splitlines():
         m = SCAN.match(line)
-        if m: n += c.execute("INSERT OR IGNORE INTO scans VALUES(?,?,?,?,?,?,?)", (sid, epoch(m[1]), int(m[2]), int(m[3]), int(m[4]), int(m[5]), int(bool(m[6])))).rowcount
+        if m: n += c.execute("INSERT OR IGNORE INTO scans VALUES(?,?,?,?,?,?,?)", (sid, epoch(m[1]), int(m[2]), int(m[3]), int(m[4]), int(m[5]), int("VPN active" in line))).rowcount
     return n
 
 def ingest_report(c, sid, source, name, text):
@@ -197,6 +197,7 @@ def ingest_packages(c, sid, source, name, text):
 PARSERS = {"alerts": ingest_alerts, "guard": ingest_guard, "history": ingest_history, "report": ingest_report, "packages": ingest_packages}
 
 def file_kind(name):
+    name = re.sub(r" \(\d+\)(?=\.\w+$)", "", name)  # after a reinstall the phone may write "history (1).md"
     if name == "alerts.md": return "alerts"
     if name == "history.md": return "history"
     if name == "guard.tsv": return "guard"
@@ -245,7 +246,7 @@ def package_snapshot(adb):
         elif k == "versionName" and not cur["version"]: cur["version"] = v
         elif k == "installerPackageName": cur["installer"] = v
         elif k == "lastUpdateTime": cur["updated"] = v
-        elif k == "firstInstallTime" and user == "0": cur["first"] = v
+        elif k == "firstInstallTime" and user in (None, "0") and not cur["first"]: cur["first"] = v  # per package on Android 10, per user later
         elif k in ("flags", "pkgFlags") and " SYSTEM " in v: cur["system"] = "1"
     head = f"#snapshot\t{datetime.now():%Y-%m-%d %H:%M:%S}\npackage\tversion\tversion_code\tinstaller\tfirst_install\tlast_update\tsystem\tusers\n"
     return head + "".join("\t".join([r["pkg"], r["version"], r["code"], r["installer"], r["first"], r["updated"], r["system"], ",".join(r["users"])]) + "\n" for r in rows)
