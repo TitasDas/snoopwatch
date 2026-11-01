@@ -90,6 +90,7 @@ public final class Report {
     public static void appendFile(Context ctx, String name, String headerIfNew, String text) throws IOException {
         ContentResolver cr = ctx.getContentResolver();
         Uri existing = find(cr, name);
+        if (existing == null) existing = findCopy(cr, name);
         String content = text;
         if (existing != null) {
             try (InputStream in = cr.openInputStream(existing)) {
@@ -124,6 +125,24 @@ public final class Report {
         try (Cursor c = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
                 MediaStore.Downloads.DISPLAY_NAME + "=? AND " + MediaStore.Downloads.RELATIVE_PATH + "=?",
                 new String[]{name, RELATIVE}, null)) {
+            if (c != null && c.moveToFirst())
+                return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0));
+        }
+        return null;
+    }
+
+    /**
+     * After a reinstall, Android 10 hides files the old install created, so MediaStore saves the next
+     * one as "history (1).md". Returns the newest such copy this install can see, so appends keep
+     * going into one file instead of making a new copy every time.
+     */
+    private static Uri findCopy(ContentResolver cr, String name) {
+        int dot = name.lastIndexOf('.');
+        String like = dot < 0 ? name + " (%)" : name.substring(0, dot) + " (%)" + name.substring(dot);
+        String[] proj = {MediaStore.Downloads._ID};
+        try (Cursor c = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
+                MediaStore.Downloads.DISPLAY_NAME + " LIKE ? AND " + MediaStore.Downloads.RELATIVE_PATH + "=?",
+                new String[]{like, RELATIVE}, MediaStore.Downloads.DATE_ADDED + " DESC")) {
             if (c != null && c.moveToFirst())
                 return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0));
         }
