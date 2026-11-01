@@ -50,6 +50,36 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Lock.isSet(this)) { showLock(); return; }
+        buildUi();
+    }
+
+    private void showLock() {
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setGravity(android.view.Gravity.CENTER);
+        int pad = dp(28);
+        col.setPadding(pad, pad, pad, pad);
+        TextView title = new TextView(this);
+        title.setText("Enter PIN");
+        title.setTextSize(22);
+        title.setPadding(0, 0, 0, dp(18));
+        final android.widget.EditText in = new android.widget.EditText(this);
+        in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        in.setHint("PIN");
+        final TextView err = new TextView(this);
+        err.setTextColor(0xFFB00020);
+        android.widget.Button go = new android.widget.Button(this);
+        go.setText("Unlock");
+        go.setOnClickListener(v -> {
+            if (Lock.check(this, in.getText().toString())) { buildUi(); }
+            else { err.setText("Wrong PIN"); in.setText(""); }
+        });
+        col.addView(title); col.addView(in); col.addView(go); col.addView(err);
+        setContentView(col);
+    }
+
+    private void buildUi() {
         scanner = new Scanner(this);
 
         scroller = new ScrollView(this);
@@ -75,6 +105,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        if (root == null) return;
         if (Build.VERSION.SDK_INT >= 35) {
             WindowManager wm = getSystemService(WindowManager.class);
             recordingCallback = state -> runOnUiThread(() -> {
@@ -113,11 +144,40 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void showSetPin() {
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = dp(16);
+        col.setPadding(pad, pad, pad, pad);
+        final EditText a = new EditText(this);
+        a.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        a.setHint("New PIN (4-12 digits)");
+        final EditText b = new EditText(this);
+        b.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        b.setHint("Repeat PIN");
+        col.addView(a);
+        col.addView(b);
+        android.app.AlertDialog.Builder d = new android.app.AlertDialog.Builder(this);
+        d.setTitle("App PIN").setView(col);
+        d.setPositiveButton("Save", (dlg, w) -> {
+            String p1 = a.getText().toString(), p2 = b.getText().toString();
+            if (p1.length() >= 4 && p1.equals(p2)) { Lock.set(this, p1); rescan(); }
+        });
+        d.setNeutralButton("Remove", (dlg, w) -> { Lock.set(this, null); rescan(); });
+        d.setNegativeButton("Cancel", null);
+        d.show();
+    }
+
     private void render(Scanner.Result r) {
         last = r;
         root.removeAllViews();
         root.addView(banner);
         banner.setVisibility(beingRecorded ? View.VISIBLE : View.GONE);
+
+        Button pinBtn = new Button(this);
+        pinBtn.setText(Lock.isSet(this) ? "Change app PIN" : "Set app PIN");
+        pinBtn.setOnClickListener(v -> showSetPin());
+        root.addView(pinBtn);
 
         int crit = 0, high = 0, check = 0, fresh = 0, known = 0;
         for (Scanner.AppReport a : r.apps) {
