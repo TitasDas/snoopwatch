@@ -2,10 +2,12 @@
 
 A small Android app that lists every non-system app on the phone and what each one is able to see or control.
 
+![SnoopWatch in six steps: it checks the phone, lists the things no app can verify, runs a boot guard, shows each app with its reasons and saves a dated report](docs/screenshots/overview.gif)
+
 <p>
   <img src="docs/screenshots/scan-summary.png" width="240" alt="Top of the scan with the counts and the device-level checks">
+  <img src="docs/screenshots/checks-for-you.png" width="240" alt="The checks no app can make for you, each with an Open button">
   <img src="docs/screenshots/guard-and-app-list.png" width="240" alt="Boot guard turned on, with the start of the app list below">
-  <img src="docs/screenshots/guard-notification.png" width="240" alt="Notification shade with the SnoopWatch guard notification saying All quiet">
 </p>
 
 The screenshots come from the Android emulator with one sideloaded app on it, so the app list is short.
