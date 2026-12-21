@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo/logo.svg" width="72" height="72" alt="The SnoopWatch logo"></p>
+
 # SnoopWatch
 
 A small Android app that lists every non-system app on the phone and what each one is able to see or control.
