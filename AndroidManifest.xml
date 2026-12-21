@@ -18,9 +18,9 @@
 
     <application
         android:label="SnoopWatch"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+        android:theme="@style/Theme.SnoopWatch">
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|uiMode" />
 

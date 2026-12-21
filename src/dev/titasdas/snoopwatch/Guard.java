@@ -97,7 +97,8 @@ public final class Guard {
     public static Notification guardNotification(Context c, String text) {
         ensureChannels(c);
         return new Notification.Builder(c, CH_GUARD)
-                .setSmallIcon(R.drawable.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_snoopwatch)
+                .setColor(c.getColor(R.color.brand))
                 .setContentTitle("SnoopWatch guard")
                 .setContentText(text)
                 .setContentIntent(openApp(c))
@@ -122,7 +123,8 @@ public final class Guard {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 33) return;
         Notification note = new Notification.Builder(c, CH_ALERTS)
-                .setSmallIcon(R.drawable.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_snoopwatch)
+                .setColor(c.getColor(R.color.brand))
                 .setContentTitle("SnoopWatch: " + Scanner.severityName(severity))
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))

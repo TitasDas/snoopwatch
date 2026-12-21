@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Visual system shared with lanwatch: the same ink, paper and status colours. -->
+<resources>
+    <color name="ic_launcher_background">#14202E</color>
+    <color name="brand">#1F4B7A</color>
+
+    <color name="bg">#F5F6F8</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_alt">#ECEFF3</color>
+    <color name="hairline">#D3D8DF</color>
+    <color name="outline">#7A8492</color>
+    <color name="text">#151B23</color>
+    <color name="text_muted">#4B5563</color>
+    <color name="primary">#1F4B7A</color>
+    <color name="on_primary">#FFFFFF</color>
+
+    <color name="ok">#1B6B3A</color>
+    <color name="ok_bg">#E2F1E6</color>
+    <color name="check">#7A4B00</color>
+    <color name="check_bg">#FAEED3</color>
+    <color name="high">#A83A06</color>
+    <color name="high_bg">#FCE5D6</color>
+    <color name="critical">#A8201A</color>
+    <color name="critical_bg">#FBE2E0</color>
+</resources>
