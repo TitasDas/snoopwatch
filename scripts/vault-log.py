@@ -140,9 +140,12 @@ def device_state():
 def main():
     serial = subprocess.run([*_adb(), "get-serialno"], capture_output=True, text=True).stdout.strip()
     model = sh("getprop", "ro.product.model").strip()
-    # The first device audited (the S24 Ultra) keeps the plain note names; others get the model as a suffix.
+    # The primary phone keeps the plain note names; others get the model as a suffix.
+    # Its serial is read from ~/.config/snoopwatch/primary-serial, so it stays out of the repo.
     global STATE
-    suffix = "" if serial == "R0000000000" else f" - {model}"
+    primary_file = Path.home() / ".config/snoopwatch/primary-serial"
+    primary = primary_file.read_text().strip() if primary_file.exists() else ""
+    suffix = "" if serial == primary else f" - {model}"
     inv_name, log_name = f"App inventory{suffix}.md", f"Audit log{suffix}.md"
     STATE = STATE.parent / (f"last-inventory{suffix}.json".replace(" ", "_"))
     android = sh("getprop", "ro.build.version.release").strip()
